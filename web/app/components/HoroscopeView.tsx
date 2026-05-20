@@ -77,7 +77,8 @@ function noticeFromError(e: unknown): HoroscopeNotice {
   if (status === 503) {
     return {
       title: "Horoscope MCP is unreachable",
-      body: "Start it locally with: scripts/restart-api.sh horoscope-mcp"
+      body:
+        "The web app could not reach horoscope-mcp. Locally, start it with scripts/restart-api.sh horoscope-mcp. In Azure, ensure HOROSCOPE_MCP_BASE_URL and MCP_SHARED_SECRET are set on the web container."
     };
   }
   if (status === 401) {

@@ -250,6 +250,12 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = {
           identity: identity.id
         }
       ]
+      secrets: [
+        {
+          name: 'mcp-shared-secret'
+          value: mcpSharedSecret
+        }
+      ]
     }
     template: {
       scale: {
@@ -278,6 +284,14 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = {
             {
               name: 'MUHURTA_API_BASE_URL'
               value: 'https://${muhurtaApi.properties.configuration.ingress.fqdn}'
+            }
+            {
+              name: 'HOROSCOPE_MCP_BASE_URL'
+              value: 'https://${horoscopeMcp.properties.configuration.ingress.fqdn}'
+            }
+            {
+              name: 'MCP_SHARED_SECRET'
+              secretRef: 'mcp-shared-secret'
             }
             {
               name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
