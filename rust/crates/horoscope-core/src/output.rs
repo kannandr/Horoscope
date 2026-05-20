@@ -1,9 +1,9 @@
-//! Serializable `south_indian_natal_chart` payload (schema_version 1.2.0).
+//! Serializable `south_indian_natal_chart` payload (schema_version 1.3.0).
 
 use panchang_core::{AyanamshaId, EngineId};
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "1.2.0";
+pub const SCHEMA_VERSION: &str = "1.3.0";
 
 #[derive(Debug, Serialize)]
 pub struct SouthIndianNatalChart {
@@ -171,8 +171,42 @@ pub struct DashaBhuktiOut {
 }
 
 #[derive(Debug, Serialize)]
+pub struct VargaPlacementOut {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub source_sidereal_longitude_deg: f64,
+    pub source_rashi_index: u8,
+    pub navamsa_part: u8,
+    pub rashi_index: u8,
+    pub rashi_name: String,
+    pub rashi_name_tamil: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VargaGrahasOut {
+    pub sun: VargaPlacementOut,
+    pub moon: VargaPlacementOut,
+    pub mars: VargaPlacementOut,
+    pub mercury: VargaPlacementOut,
+    pub jupiter: VargaPlacementOut,
+    pub venus: VargaPlacementOut,
+    pub saturn: VargaPlacementOut,
+    pub rahu: VargaPlacementOut,
+    pub ketu: VargaPlacementOut,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VargaChartOut {
+    pub kind: &'static str,
+    pub division: u8,
+    pub chart_style: &'static str,
+    pub lagna: VargaPlacementOut,
+    pub grahas: VargaGrahasOut,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ExtensionsOut {
-    pub navamsa_d9: serde_json::Value,
+    pub navamsa_d9: VargaChartOut,
     pub pratyantardasha: serde_json::Value,
     pub notes: &'static str,
 }

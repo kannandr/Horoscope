@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
-import type { HoroscopeBody, HoroscopeResponse, Observer } from "@/app/lib/api";
+import type { HoroscopeBody, HoroscopeResponse, HoroscopeVargaChart, HoroscopeVargaPlacement, Observer } from "@/app/lib/api";
 import { formatDateLong, timeOnly } from "@/app/lib/api";
 
 type GeocodeResponse = {
@@ -43,6 +43,34 @@ const GRAHA_LABELS: Record<(typeof GRAHA_ORDER)[number], string> = {
   saturn: "Saturn",
   rahu: "Rahu",
   ketu: "Ketu"
+};
+
+const CHART_SIGNS = [
+  { rashi: 12, name: "Meena", tamil: "Meenam", row: 1, col: 1 },
+  { rashi: 1, name: "Mesha", tamil: "Mesham", row: 1, col: 2 },
+  { rashi: 2, name: "Rishabha", tamil: "Rishabam", row: 1, col: 3 },
+  { rashi: 3, name: "Mithuna", tamil: "Mithunam", row: 1, col: 4 },
+  { rashi: 11, name: "Kumbha", tamil: "Kumbam", row: 2, col: 1 },
+  { rashi: 4, name: "Kataka", tamil: "Kadagam", row: 2, col: 4 },
+  { rashi: 10, name: "Makara", tamil: "Magaram", row: 3, col: 1 },
+  { rashi: 5, name: "Simha", tamil: "Simmam", row: 3, col: 4 },
+  { rashi: 9, name: "Dhanu", tamil: "Dhanusu", row: 4, col: 1 },
+  { rashi: 8, name: "Vrischika", tamil: "Viruchigam", row: 4, col: 2 },
+  { rashi: 7, name: "Tula", tamil: "Thulam", row: 4, col: 3 },
+  { rashi: 6, name: "Kanya", tamil: "Kanni", row: 4, col: 4 }
+] as const;
+
+const CHART_LABELS: Record<string, string> = {
+  lagna: "La",
+  sun: "Su",
+  moon: "Mo",
+  mars: "Ma",
+  mercury: "Me",
+  jupiter: "Ju",
+  venus: "Ve",
+  saturn: "Sa",
+  rahu: "Ra",
+  ketu: "Ke"
 };
 
 async function postJson<T>(url: string, payload: unknown): Promise<T> {
@@ -105,6 +133,107 @@ function formatDeg(value: number): string {
 
 function bodyLine(body: HoroscopeBody): string {
   return `${body.rashi_name} · ${body.nakshatra_name} ${body.nakshatra_pada}`;
+}
+
+type ChartPlacement = {
+  key: string;
+  label: string;
+  rashi_index: number;
+  detail?: string;
+};
+
+function d1Placements(chart: HoroscopeResponse): ChartPlacement[] {
+  return [
+    {
+      key: "lagna",
+      label: "Lagna",
+      rashi_index: chart.lagna.rashi_index,
+      detail: chart.lagna.nakshatra_pada ? `p${chart.lagna.nakshatra_pada}` : undefined
+    },
+    ...GRAHA_ORDER.map((key) => {
+      const body = chart.grahas[key];
+      return {
+        key,
+        label: GRAHA_LABELS[key],
+        rashi_index: body.rashi_index,
+        detail: body.retrograde ? "R" : undefined
+      };
+    })
+  ];
+}
+
+function d9Placements(navamsa: HoroscopeVargaChart): ChartPlacement[] {
+  return [
+    {
+      key: "lagna",
+      label: "Lagna",
+      rashi_index: navamsa.lagna.rashi_index,
+      detail: `n${navamsa.lagna.navamsa_part}`
+    },
+    ...GRAHA_ORDER.map((key) => {
+      const body: HoroscopeVargaPlacement = navamsa.grahas[key];
+      return {
+        key,
+        label: body.label,
+        rashi_index: body.rashi_index,
+        detail: `n${body.navamsa_part}`
+      };
+    })
+  ];
+}
+
+function SouthIndianChart({
+  title,
+  subtitle,
+  placements
+}: {
+  title: string;
+  subtitle: string;
+  placements: ChartPlacement[];
+}) {
+  const byRashi = new Map<number, ChartPlacement[]>();
+  for (const item of placements) {
+    const list = byRashi.get(item.rashi_index) ?? [];
+    list.push(item);
+    byRashi.set(item.rashi_index, list);
+  }
+
+  return (
+    <article className="daily-card horoscope-chart-card">
+      <div className="horoscope-chart-head">
+        <h2>{title}</h2>
+        <span>{subtitle}</span>
+      </div>
+      <div className="south-chart" aria-label={`${title} South Indian chart`}>
+        <div className="south-chart-center">
+          <strong>{title}</strong>
+          <span>South Indian</span>
+        </div>
+        {CHART_SIGNS.map((sign) => {
+          const signPlacements = byRashi.get(sign.rashi) ?? [];
+          return (
+            <section
+              key={sign.rashi}
+              className="south-chart-cell"
+              style={{ gridRow: sign.row, gridColumn: sign.col }}
+              aria-label={`${sign.name} ${sign.tamil}`}
+            >
+              <span className="south-chart-sign">{sign.name}</span>
+              <span className="south-chart-tamil">{sign.tamil}</span>
+              <div className="south-chart-bodies">
+                {signPlacements.map((item) => (
+                  <span key={item.key} className={item.key === "lagna" ? "lagna-chip" : undefined} title={item.label}>
+                    {CHART_LABELS[item.key] ?? item.label.slice(0, 2)}
+                    {item.detail ? <small>{item.detail}</small> : null}
+                  </span>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </article>
+  );
 }
 
 function datePart(value: string): string {
@@ -304,6 +433,26 @@ export function HoroscopeView({
               </div>
             </div>
           </article>
+
+          <div className="horoscope-chart-grid">
+            <SouthIndianChart
+              title="Rasi / D1"
+              subtitle="Sidereal natal chart"
+              placements={d1Placements(chart)}
+            />
+            {chart.extensions?.navamsa_d9 ? (
+              <SouthIndianChart
+                title="Navamsam / D9"
+                subtitle="Navamsa from MCP"
+                placements={d9Placements(chart.extensions.navamsa_d9)}
+              />
+            ) : (
+              <article className="daily-card horoscope-chart-card horoscope-chart-missing">
+                <h2>Navamsam / D9</h2>
+                <p>D9 is not present in this MCP response. Deploy the latest horoscope MCP build.</p>
+              </article>
+            )}
+          </div>
 
           <div className="horoscope-grid">
             <article className="daily-card">

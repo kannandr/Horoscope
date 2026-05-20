@@ -147,6 +147,28 @@ export type HoroscopeBody = {
   nakshatra_name_tamil?: string;
 };
 
+export type HoroscopeVargaPlacement = {
+  key: string;
+  label: string;
+  source_sidereal_longitude_deg: number;
+  source_rashi_index: number;
+  navamsa_part: number;
+  rashi_index: number;
+  rashi_name: string;
+  rashi_name_tamil: string;
+};
+
+export type HoroscopeVargaChart = {
+  kind: "navamsa_d9";
+  division: 9;
+  chart_style: "south_indian_fixed_rashi";
+  lagna: HoroscopeVargaPlacement;
+  grahas: Record<
+    "sun" | "moon" | "mars" | "mercury" | "jupiter" | "venus" | "saturn" | "rahu" | "ketu",
+    HoroscopeVargaPlacement
+  >;
+};
+
 export type HoroscopeResponse = {
   schema_version: string;
   kind: "south_indian_natal_chart";
@@ -214,6 +236,11 @@ export type HoroscopeResponse = {
         end_local: string;
       }>;
     }>;
+  };
+  extensions?: {
+    navamsa_d9?: HoroscopeVargaChart | null;
+    pratyantardasha?: unknown;
+    notes?: string;
   };
 };
 

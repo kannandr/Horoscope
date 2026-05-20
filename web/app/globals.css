@@ -1560,6 +1560,114 @@ button:disabled { cursor: progress; opacity: 0.55; }
 .horoscope-summary-grid {
   grid-template-columns: repeat(3, 1fr);
 }
+.horoscope-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.horoscope-chart-card {
+  overflow: hidden;
+}
+.horoscope-chart-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  margin-bottom: 12px;
+}
+.horoscope-chart-head h2 {
+  margin: 0;
+}
+.horoscope-chart-head span,
+.horoscope-chart-missing p {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.south-chart {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(84px, 1fr));
+  border: 1px solid var(--line);
+  background: var(--bg-elevated);
+  aspect-ratio: 1 / 1;
+  min-height: 360px;
+}
+.south-chart-center {
+  grid-column: 2 / 4;
+  grid-row: 2 / 4;
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  text-align: center;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-card));
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.south-chart-center strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+}
+.south-chart-cell {
+  min-width: 0;
+  min-height: 0;
+  padding: 7px;
+  border: 1px solid var(--line);
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 2px;
+  align-content: start;
+}
+.south-chart-sign {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.1;
+}
+.south-chart-tamil {
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 1.15;
+}
+.south-chart-bodies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-content: end;
+  align-items: flex-end;
+  padding-top: 5px;
+}
+.south-chart-bodies span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  min-width: 24px;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 4px;
+  background: var(--bg-card);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.1;
+}
+.south-chart-bodies span.lagna-chip {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.south-chart-bodies small {
+  color: var(--ink-3);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+}
 .horoscope-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
@@ -1842,16 +1950,32 @@ button:disabled { cursor: progress; opacity: 0.55; }
   .horoscope-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .horoscope-place-field { grid-column: 1 / -1; }
   .horoscope-submit { justify-self: start; }
+  .horoscope-chart-grid { grid-template-columns: 1fr; }
   .horoscope-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
   .anga-grid { grid-template-columns: repeat(2, 1fr); gap: 16px 18px; }
   .horoscope-summary-grid { grid-template-columns: repeat(2, 1fr); }
+  .south-chart { min-height: 320px; }
 }
 @media (max-width: 520px) {
   .anga-grid { grid-template-columns: 1fr; }
   .panchang-footer { flex-direction: column; gap: 6px; }
   .horoscope-summary-grid { grid-template-columns: 1fr; }
+  .horoscope-chart-head { flex-direction: column; gap: 4px; }
+  .south-chart {
+    min-height: 300px;
+    grid-template-rows: repeat(4, minmax(70px, 1fr));
+  }
+  .south-chart-cell { padding: 5px; }
+  .south-chart-sign { font-size: 11px; }
+  .south-chart-tamil { font-size: 9.5px; }
+  .south-chart-bodies { gap: 3px; }
+  .south-chart-bodies span {
+    min-width: 21px;
+    padding: 2px 3px;
+    font-size: 10px;
+  }
   .graha-list li { grid-template-columns: 1fr; gap: 3px; }
   .dasha-row-head { flex-direction: column; gap: 4px; }
   .dasha-range { white-space: normal; }

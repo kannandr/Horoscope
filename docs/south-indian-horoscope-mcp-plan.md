@@ -80,7 +80,7 @@ a timeline **from date of birth through twenty years past the as-of instant**.
 
 ```json
 {
-  "schema_version": "1.2.0",
+  "schema_version": "1.3.0",
   "kind": "south_indian_natal_chart",
 
   "birth": {
@@ -238,9 +238,24 @@ a timeline **from date of birth through twenty years past the as-of instant**.
   },
 
   "extensions": {
-    "navamsa_d9": null,
+    "navamsa_d9": {
+      "kind": "navamsa_d9",
+      "division": 9,
+      "chart_style": "south_indian_fixed_rashi",
+      "lagna": {
+        "key": "lagna",
+        "label": "Lagna",
+        "source_sidereal_longitude_deg": 124.56,
+        "source_rashi_index": 5,
+        "navamsa_part": 2,
+        "rashi_index": 5,
+        "rashi_name": "Simha",
+        "rashi_name_tamil": "Simmam"
+      },
+      "grahas": {}
+    },
     "pratyantardasha": null,
-    "notes": "Reserved for D9, Sookshma–Pratyantar, Ashtakavarga, etc."
+    "notes": "D9/Navamsa is calculated from sidereal D1 longitudes. Sookshma–Pratyantar and Ashtakavarga are reserved."
   }
 }
 ```
@@ -314,7 +329,7 @@ a timeline **from date of birth through twenty years past the as-of instant**.
 ### Phase C — Navagraha longitudes + divisional charts
 
 - Extend ephemeris for Mars–Saturn (+ nodes); **Rahu/Ketu** policy documented in `frame`.
-- **Navamsa (D9)** under `extensions.navamsa_d9` when ready.
+- **Navamsa (D9)** under `extensions.navamsa_d9`.
 - Optional **`pratyantardasha`** nested under each antardasha later.
 
 ---
@@ -332,7 +347,7 @@ a timeline **from date of birth through twenty years past the as-of instant**.
 
 ## 7. Next steps (checklist)
 
-1. Freeze **`schema_version` `1.2.0`** (natal + navagraha + **`dasha_bhukti`**); bump minor when adding pratyantar/D9.
+1. Current **`schema_version` `1.3.0`** covers natal + navagraha + **`dasha_bhukti`** + Navamsa/D9.
 2. Implement **`lagna_sidereal_deg(jd, lat, lon, ay)`** in Rust; tests vs known charts.
 3. Wire **`horoscope-mcp`** tool + **`structuredContent`** encoding.
 4. Add **`docs/horoscope-mcp.md`** (customer-facing) linking to this plan.

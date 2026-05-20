@@ -261,11 +261,17 @@ mod tests {
         );
 
         assert_eq!(out["kind"], "south_indian_natal_chart");
-        assert_eq!(out["schema_version"], "1.2.0");
+        assert_eq!(out["schema_version"], "1.3.0");
         assert_eq!(out["grahas"]["moon"]["rashi_name"], "Mithuna");
         assert_eq!(out["lagna"]["rashi_name_tamil"], "Kumbam");
         assert_eq!(out["lagna"]["nakshatra_name"], "Shatabhisha");
         assert_eq!(out["lagna"]["nakshatra_pada"], 1);
+        assert_eq!(out["extensions"]["navamsa_d9"]["kind"], "navamsa_d9");
+        assert_eq!(
+            out["extensions"]["navamsa_d9"]["lagna"]["rashi_name_tamil"],
+            "Dhanusu"
+        );
+        assert_eq!(out["extensions"]["navamsa_d9"]["lagna"]["navamsa_part"], 3);
         let lagna = out["lagna"]["sidereal_longitude_deg"]
             .as_f64()
             .expect("lagna longitude");

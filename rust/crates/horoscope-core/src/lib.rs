@@ -9,15 +9,17 @@ use serde::Deserialize;
 use thiserror::Error;
 
 pub use output::{
-    BirthOut, BodyLongitudeOut, DashaBhuktiOut, ExtensionsOut, FrameOut, GrahaFullOut,
-    GrahasOut, PanchangAtBirthOut, SouthIndianNatalChart, TamilCalendarHintOut, SCHEMA_VERSION,
+    BirthOut, BodyLongitudeOut, DashaBhuktiOut, ExtensionsOut, FrameOut, GrahaFullOut, GrahasOut,
+    PanchangAtBirthOut, SCHEMA_VERSION, SouthIndianNatalChart, TamilCalendarHintOut, VargaChartOut,
+    VargaGrahasOut, VargaPlacementOut,
 };
 
 use panchang_core::{
-    ascendant_tropical_deg, julian_day_ut, local_iso_from_jd, local_to_utc, mean_north_node_apparent_longitude_deg,
-    names, planet_geocentric_apparent_longitude_deg, planet_geocentric_longitude_retrograde,
-    panchang_day, parse_local_datetime, parse_timezone, reduce_deg, snapshot, validate_observer,
     AyanamshaId, EngineId, KeplerPlanet, PanchangDayMode, PanchangDayRequest, SnapshotRequest,
+    ascendant_tropical_deg, julian_day_ut, local_iso_from_jd, local_to_utc,
+    mean_north_node_apparent_longitude_deg, names, panchang_day, parse_local_datetime,
+    parse_timezone, planet_geocentric_apparent_longitude_deg,
+    planet_geocentric_longitude_retrograde, reduce_deg, snapshot, validate_observer,
 };
 use vimshottari::build_dasha_bhukti;
 const RASHI_NAMES_TAMIL: [&str; 12] = [
@@ -62,9 +64,8 @@ pub struct NatalChartRequest {
 fn naive_add_calendar_years(dt: NaiveDateTime, years: i32) -> NaiveDateTime {
     let d = dt.date();
     let target_year = d.year() + years;
-    let adjusted = NaiveDate::from_ymd_opt(target_year, d.month(), d.day()).unwrap_or_else(|| {
-        NaiveDate::from_ymd_opt(target_year, 2, 28).expect("feb 28 exists")
-    });
+    let adjusted = NaiveDate::from_ymd_opt(target_year, d.month(), d.day())
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(target_year, 2, 28).expect("feb 28 exists"));
     adjusted.and_time(dt.time())
 }
 
@@ -132,6 +133,59 @@ fn graha_full(lon_deg: f64, retrograde: bool) -> GrahaFullOut {
     }
 }
 
+fn navamsa_rashi(source_lon_deg: f64) -> (u8, u8, u8) {
+    let lon = reduce_deg(source_lon_deg);
+    let source_rashi_zero = (lon / 30.0).floor() as u8;
+    let source_rashi_index = source_rashi_zero + 1;
+    let pos_in_rashi = lon - source_rashi_zero as f64 * 30.0;
+    let navamsa_part = ((pos_in_rashi / (30.0 / 9.0)).floor() as u8).min(8) + 1;
+    let start_zero = match source_rashi_zero % 3 {
+        0 => source_rashi_zero,
+        1 => (source_rashi_zero + 8) % 12,
+        _ => (source_rashi_zero + 4) % 12,
+    };
+    let navamsa_rashi_index = ((start_zero + navamsa_part - 1) % 12) + 1;
+    (source_rashi_index, navamsa_part, navamsa_rashi_index)
+}
+
+fn navamsa_placement(
+    key: &'static str,
+    label: &'static str,
+    source_lon_deg: f64,
+) -> VargaPlacementOut {
+    let (source_rashi_index, navamsa_part, rashi_index) = navamsa_rashi(source_lon_deg);
+    VargaPlacementOut {
+        key,
+        label,
+        source_sidereal_longitude_deg: reduce_deg(source_lon_deg),
+        source_rashi_index,
+        navamsa_part,
+        rashi_index,
+        rashi_name: names::RASHI_NAMES[(rashi_index - 1) as usize].to_string(),
+        rashi_name_tamil: RASHI_NAMES_TAMIL[(rashi_index - 1) as usize].to_string(),
+    }
+}
+
+fn navamsa_chart(lagna: &BodyLongitudeOut, grahas: &GrahasOut) -> VargaChartOut {
+    VargaChartOut {
+        kind: "navamsa_d9",
+        division: 9,
+        chart_style: "south_indian_fixed_rashi",
+        lagna: navamsa_placement("lagna", "Lagna", lagna.sidereal_longitude_deg),
+        grahas: VargaGrahasOut {
+            sun: navamsa_placement("sun", "Sun", grahas.sun.sidereal_longitude_deg),
+            moon: navamsa_placement("moon", "Moon", grahas.moon.sidereal_longitude_deg),
+            mars: navamsa_placement("mars", "Mars", grahas.mars.sidereal_longitude_deg),
+            mercury: navamsa_placement("mercury", "Mercury", grahas.mercury.sidereal_longitude_deg),
+            jupiter: navamsa_placement("jupiter", "Jupiter", grahas.jupiter.sidereal_longitude_deg),
+            venus: navamsa_placement("venus", "Venus", grahas.venus.sidereal_longitude_deg),
+            saturn: navamsa_placement("saturn", "Saturn", grahas.saturn.sidereal_longitude_deg),
+            rahu: navamsa_placement("rahu", "Rahu", grahas.rahu.sidereal_longitude_deg),
+            ketu: navamsa_placement("ketu", "Ketu", grahas.ketu.sidereal_longitude_deg),
+        },
+    }
+}
+
 fn sidereal_slow_planet(jd: f64, ay_deg: f64, p: KeplerPlanet) -> GrahaFullOut {
     let trop = planet_geocentric_apparent_longitude_deg(jd, p);
     let lon = reduce_deg(trop - ay_deg);
@@ -148,7 +202,9 @@ fn sidereal_rahu_ketu(jd: f64, ay_deg: f64) -> (GrahaFullOut, GrahaFullOut) {
 }
 
 /// Compute [`SouthIndianNatalChart`] for MCP / HTTP callers.
-pub fn calculate_south_indian_natal_chart(req: NatalChartRequest) -> Result<SouthIndianNatalChart, HoroscopeError> {
+pub fn calculate_south_indian_natal_chart(
+    req: NatalChartRequest,
+) -> Result<SouthIndianNatalChart, HoroscopeError> {
     validate_observer(req.latitude, req.longitude)?;
     let horizon_years = req.dasha_horizon_years.unwrap_or(20);
     if horizon_years < 0 {
@@ -240,6 +296,8 @@ pub fn calculate_south_indian_natal_chart(req: NatalChartRequest) -> Result<Sout
         horizon_naive.format("%Y-%m-%dT%H:%M:%S").to_string(),
     );
 
+    let navamsa_d9 = navamsa_chart(&lagna, &grahas);
+
     Ok(SouthIndianNatalChart {
         schema_version: SCHEMA_VERSION,
         kind: "south_indian_natal_chart",
@@ -265,9 +323,9 @@ pub fn calculate_south_indian_natal_chart(req: NatalChartRequest) -> Result<Sout
         tamil_calendar_hint,
         dasha_bhukti,
         extensions: ExtensionsOut {
-            navamsa_d9: serde_json::Value::Null,
+            navamsa_d9,
             pratyantardasha: serde_json::Value::Null,
-            notes: "Reserved for D9, Sookshma–Pratyantar, Ashtakavarga, etc.",
+            notes: "D9/Navamsa is calculated from sidereal D1 longitudes. Sookshma–Pratyantar and Ashtakavarga are reserved.",
         },
     })
 }
@@ -292,13 +350,20 @@ mod tests {
 
         assert_eq!(chart.schema_version, SCHEMA_VERSION);
         assert_eq!(chart.kind, "south_indian_natal_chart");
-        assert!(chart.lagna.sidereal_longitude_deg >= 0.0 && chart.lagna.sidereal_longitude_deg < 360.0);
+        assert!(
+            chart.lagna.sidereal_longitude_deg >= 0.0 && chart.lagna.sidereal_longitude_deg < 360.0
+        );
+        assert_eq!(chart.extensions.navamsa_d9.kind, "navamsa_d9");
+        assert_eq!(chart.extensions.navamsa_d9.division, 9);
         assert!(!chart.dasha_bhukti.mahadashas.is_empty());
         assert_eq!(
             chart.grahas.moon.nakshatra_index,
             chart.dasha_bhukti.moon_at_birth.nakshatra_index
         );
-        assert_eq!(chart.frame.lunar_node_policy, "mean_ascending_plus_nutation");
+        assert_eq!(
+            chart.frame.lunar_node_policy,
+            "mean_ascending_plus_nutation"
+        );
         let sep = reduce_deg(
             chart.grahas.ketu.sidereal_longitude_deg - chart.grahas.rahu.sidereal_longitude_deg,
         );
@@ -354,6 +419,19 @@ mod tests {
 
         assert_eq!(chart.grahas.moon.rashi_name, "Mithuna");
         assert_eq!(chart.lagna.rashi_name_tamil, "Kumbam");
+        assert_eq!(
+            chart.extensions.navamsa_d9.lagna.rashi_name_tamil,
+            "Dhanusu"
+        );
+        assert_eq!(chart.extensions.navamsa_d9.lagna.navamsa_part, 3);
+    }
+
+    #[test]
+    fn navamsa_rashi_mapping_uses_parashara_sign_starts() {
+        assert_eq!(navamsa_rashi(0.1), (1, 1, 1));
+        assert_eq!(navamsa_rashi(30.1), (2, 1, 10));
+        assert_eq!(navamsa_rashi(60.1), (3, 1, 7));
+        assert_eq!(navamsa_rashi(359.9), (12, 9, 12));
     }
 
     #[test]

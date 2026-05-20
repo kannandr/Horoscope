@@ -11,7 +11,7 @@ Design reference: [`docs/south-indian-horoscope-mcp-plan.md`](https://github.com
 
 | Name | Purpose |
 |------|---------|
-| `calculate_south_indian_natal_chart` | Birth place + local datetime → JSON `south_indian_natal_chart` (**schema_version** `1.2.0`): lagna; **navagraha** (Sun–Saturn sidereal + mean lunar nodes); Panchang at birth; Tamil hints; Vimshottari dasha–bhukti for **birth … as-of + `dasha_horizon_years`**. `frame` records `lunar_node_policy` and `slow_planet_ephemeris`. |
+| `calculate_south_indian_natal_chart` | Birth place + local datetime → JSON `south_indian_natal_chart` (**schema_version** `1.3.0`): lagna; **navagraha** (Sun–Saturn sidereal + mean lunar nodes); Panchang at birth; Tamil hints; Vimshottari dasha–bhukti for **birth … as-of + `dasha_horizon_years`**; and Navamsa/D9 under `extensions.navamsa_d9`. `frame` records `lunar_node_policy` and `slow_planet_ephemeris`. |
 
 ## Implementation
 
