@@ -1,15 +1,15 @@
 use axum::{
+    Router,
     extract::Json,
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Json as JsonResponse, Response},
     routing::{get, post},
-    Router,
 };
 use panchang_core::{
-    civil_day, panchang_day, snapshot, CivilDayRequest, PanchangDayRequest, SnapshotRequest,
+    CivilDayRequest, PanchangDayRequest, SnapshotRequest, civil_day, panchang_day, snapshot,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -290,4 +290,112 @@ fn panchang_day_schema() -> Value {
         },
         "required": ["date", "timezone", "latitude", "longitude"]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn structured_from_tool(name: &str, args: Value) -> Value {
+        let response = call_tool(
+            Some(json!(1)),
+            Some(json!({
+                "name": name,
+                "arguments": args
+            })),
+        );
+        let envelope = serde_json::to_value(response).expect("serialize JSON-RPC response");
+        assert!(
+            envelope.get("error").is_none(),
+            "tool returned error: {}",
+            envelope
+        );
+        envelope
+            .pointer("/result/structuredContent")
+            .cloned()
+            .expect("structuredContent")
+    }
+
+    #[test]
+    fn snapshot_tool_bangalore_regression() {
+        let out = structured_from_tool(
+            "calculate_panchang_snapshot",
+            json!({
+                "when_local": "2026-04-30T12:00:00",
+                "timezone": "Asia/Kolkata",
+                "latitude": 12.97,
+                "longitude": 77.59,
+                "ayanamsha": "lahiri",
+                "engine": "meeus"
+            }),
+        );
+
+        assert_eq!(out["angas"]["tithi_name"], "Chaturdashi");
+        assert_eq!(out["angas"]["nakshatra_name"], "Chitra");
+        assert_eq!(out["angas"]["sun_rashi_name"], "Mesha");
+        assert_eq!(out["angas"]["moon_rashi_name"], "Kanya");
+        let jd = out["jd_ut"].as_f64().expect("jd_ut");
+        assert!((jd - 2461160.7708333335).abs() < 1e-6, "jd_ut={jd}");
+    }
+
+    #[test]
+    fn panchang_day_tool_bangalore_regression() {
+        let out = structured_from_tool(
+            "calculate_panchang_day",
+            json!({
+                "date": "2026-04-30",
+                "timezone": "Asia/Kolkata",
+                "latitude": 12.97,
+                "longitude": 77.59,
+                "day_mode": "sunrise_day",
+                "ayanamsha": "lahiri",
+                "engine": "meeus"
+            }),
+        );
+
+        assert_eq!(out["day_mode"], "sunrise_day");
+        assert_eq!(out["tamil_calendar"]["solar_month_name"], "Chithirai");
+        assert_eq!(out["tamil_calendar"]["tamil_year_name"], "Parabhava");
+        assert_eq!(
+            out["inauspicious_periods"]
+                .as_array()
+                .expect("inauspicious")
+                .len(),
+            3
+        );
+        assert_eq!(
+            out["auspicious_periods"]
+                .as_array()
+                .expect("auspicious")
+                .len(),
+            1
+        );
+        assert_eq!(out["hora"].as_array().expect("hora").len(), 24);
+        assert!(
+            !out["tithi_intervals"]
+                .as_array()
+                .expect("tithi intervals")
+                .is_empty()
+        );
+        assert!(
+            !out["nakshatra_intervals"]
+                .as_array()
+                .expect("nakshatra intervals")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unknown_tool_returns_json_rpc_error() {
+        let response = call_tool(
+            Some(json!("bad-tool")),
+            Some(json!({
+                "name": "not_a_real_tool",
+                "arguments": {}
+            })),
+        );
+        let envelope = serde_json::to_value(response).expect("serialize JSON-RPC response");
+        assert_eq!(envelope["error"]["code"], -32602);
+        assert_eq!(envelope["id"], "bad-tool");
+    }
 }

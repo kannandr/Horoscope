@@ -1,0 +1,43 @@
+name: mcp-guardrails
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/crates/panchang-core/**"
+      - "rust/crates/panchang-mcp/**"
+      - "rust/crates/horoscope-core/**"
+      - "rust/crates/horoscope-mcp/**"
+      - "rust/crates/muhurta-engine/src/client.rs"
+      - "docs/mcp*.md"
+      - "docs/horoscope-mcp.md"
+      - "docs/mcp-calculation-test-plan.md"
+      - ".github/workflows/mcp-guardrails.yml"
+  pull_request:
+    paths:
+      - "rust/crates/panchang-core/**"
+      - "rust/crates/panchang-mcp/**"
+      - "rust/crates/horoscope-core/**"
+      - "rust/crates/horoscope-mcp/**"
+      - "rust/crates/muhurta-engine/src/client.rs"
+      - "docs/mcp*.md"
+      - "docs/horoscope-mcp.md"
+      - "docs/mcp-calculation-test-plan.md"
+      - ".github/workflows/mcp-guardrails.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-calculation-guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Run MCP source-of-truth calculation tests
+        run: cargo test -p panchang-core -p panchang-mcp -p horoscope-core -p horoscope-mcp
+        working-directory: rust

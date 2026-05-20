@@ -1,13 +1,13 @@
 use axum::{
+    Router,
     extract::Json,
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Json as JsonResponse, Response},
     routing::{get, post},
-    Router,
 };
-use horoscope_core::{calculate_south_indian_natal_chart, NatalChartRequest};
+use horoscope_core::{NatalChartRequest, calculate_south_indian_natal_chart};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -218,4 +218,115 @@ fn natal_chart_schema() -> Value {
         },
         "required": ["birth_local", "timezone", "latitude", "longitude"]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn structured_from_tool(name: &str, args: Value) -> Value {
+        let response = call_tool(
+            Some(json!(1)),
+            Some(json!({
+                "name": name,
+                "arguments": args
+            })),
+        );
+        let envelope = serde_json::to_value(response).expect("serialize JSON-RPC response");
+        assert!(
+            envelope.get("error").is_none(),
+            "tool returned error: {}",
+            envelope
+        );
+        envelope
+            .pointer("/result/structuredContent")
+            .cloned()
+            .expect("structuredContent")
+    }
+
+    #[test]
+    fn natal_chart_tool_coimbatore_reference_regression() {
+        let out = structured_from_tool(
+            "calculate_south_indian_natal_chart",
+            json!({
+                "birth_local": "1971-10-10T15:30:00",
+                "timezone": "Asia/Kolkata",
+                "latitude": 11.0168,
+                "longitude": 76.9558,
+                "ayanamsha": "lahiri",
+                "engine": "meeus",
+                "dasha_horizon_years": 1,
+                "as_of_local": "2026-01-01T00:00:00"
+            }),
+        );
+
+        assert_eq!(out["kind"], "south_indian_natal_chart");
+        assert_eq!(out["schema_version"], "1.2.0");
+        assert_eq!(out["grahas"]["moon"]["rashi_name"], "Mithuna");
+        assert_eq!(out["lagna"]["rashi_name_tamil"], "Kumbam");
+        assert_eq!(out["lagna"]["nakshatra_name"], "Shatabhisha");
+        assert_eq!(out["lagna"]["nakshatra_pada"], 1);
+        let lagna = out["lagna"]["sidereal_longitude_deg"]
+            .as_f64()
+            .expect("lagna longitude");
+        assert!((lagna - 307.6215).abs() < 0.01, "lagna={lagna}");
+    }
+
+    #[test]
+    fn natal_chart_tool_preserves_dasha_and_node_invariants() {
+        let out = structured_from_tool(
+            "calculate_south_indian_natal_chart",
+            json!({
+                "birth_local": "1971-10-10T15:30:00",
+                "timezone": "Asia/Kolkata",
+                "latitude": 11.0168,
+                "longitude": 76.9558,
+                "ayanamsha": "lahiri",
+                "engine": "meeus",
+                "dasha_horizon_years": 1,
+                "as_of_local": "2026-01-01T00:00:00"
+            }),
+        );
+
+        assert_eq!(
+            out["dasha_bhukti"]["moon_at_birth"]["nakshatra_index"],
+            out["grahas"]["moon"]["nakshatra_index"]
+        );
+        assert_eq!(
+            out["dasha_bhukti"]["moon_at_birth"]["starting_mahadasha_lord"],
+            "rahu"
+        );
+        assert!(
+            !out["dasha_bhukti"]["mahadashas"]
+                .as_array()
+                .expect("mahadashas")
+                .is_empty()
+        );
+
+        let rahu = out["grahas"]["rahu"]["sidereal_longitude_deg"]
+            .as_f64()
+            .expect("rahu");
+        let ketu = out["grahas"]["ketu"]["sidereal_longitude_deg"]
+            .as_f64()
+            .expect("ketu");
+        let separation = (ketu - rahu).rem_euclid(360.0);
+        assert!(
+            (separation - 180.0).abs() < 0.02,
+            "rahu/ketu separation={separation}"
+        );
+    }
+
+    #[test]
+    fn unknown_tool_returns_json_rpc_error() {
+        let response = call_tool(
+            Some(json!("bad-tool")),
+            Some(json!({
+                "name": "not_a_real_tool",
+                "arguments": {}
+            })),
+        );
+        let envelope = serde_json::to_value(response).expect("serialize JSON-RPC response");
+        assert_eq!(envelope["error"]["code"], -32602);
+        assert_eq!(envelope["id"], "bad-tool");
+    }
 }
