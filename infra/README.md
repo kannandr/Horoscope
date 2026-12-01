@@ -53,6 +53,8 @@ Configure the Azure service principal with both roles on the target resource gro
 
 In GitHub: **Actions** → **platform** → **Run workflow**, and set the `environment` input (default `stg`).
 
+That run signs in with the Actions OIDC secrets listed above. It does not read a local Azure CLI login.
+
 The deploy job runs only on `workflow_dispatch` (not on every push). Pushes still run **test** (Rust + Next build).
 
 ## Outputs (after deploy)
