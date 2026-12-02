@@ -55,7 +55,11 @@ jobs:
         run: |
           set -e
           az group create --name "$RESOURCE_GROUP" --location "$LOCATION" 2>/dev/null || true
-          if ! az acr show --name "$REGISTRY_NAME" --resource-group "$RESOURCE_GROUP" &>/dev/null; then
+          if ! az acr show --name "$REGISTRY_NAME" --resource-group "$RESOURCE_GROUP" -o none 2>acr-show.err; then
+            echo "az acr show failed for $REGISTRY_NAME in $RESOURCE_GROUP:"
+            cat acr-show.err
+            echo "Registries visible in this subscription named $REGISTRY_NAME:"
+            az acr list --query "[?name=='$REGISTRY_NAME'].{name:name,resourceGroup:resourceGroup,location:location}" -o table || true
             az acr create --name "$REGISTRY_NAME" --resource-group "$RESOURCE_GROUP" --sku Basic
           fi
       - name: Build and push panchang-api image
