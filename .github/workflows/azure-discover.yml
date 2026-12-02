@@ -1,0 +1,36 @@
+name: azure-discover
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Read-only inventory
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt extension.dynamic_install_allow_preview=true
+          echo "== subscriptions visible"
+          az account list --query "[].{name:name,state:state,isDefault:isDefault}" -o table || true
+          echo "== resource groups"
+          az group list --query "[].{name:name,location:location}" -o table || true
+          echo "== container apps environments"
+          az containerapp env list --query "[].{name:name,rg:resourceGroup,location:location,staticIp:properties.staticIp,domain:properties.defaultDomain}" -o table || true
+          echo "== container apps"
+          az containerapp list --query "[].{name:name,rg:resourceGroup,env:split(properties.environmentId,'/')[-1],fqdn:properties.configuration.ingress.fqdn,image:properties.template.containers[0].image}" -o table || true
+          echo "== custom domains"
+          for app in $(az containerapp list --query "[].name" -o tsv); do
+            rg=$(az containerapp list --query "[?name=='$app'].resourceGroup | [0]" -o tsv)
+            az containerapp hostname list --name "$app" --resource-group "$rg" -o table 2>/dev/null || true
+          done
+          echo "== container registries"
+          az acr list --query "[].{name:name,rg:resourceGroup,sku:sku.name}" -o table || true
