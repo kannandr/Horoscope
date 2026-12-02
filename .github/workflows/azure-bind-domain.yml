@@ -1,0 +1,34 @@
+name: azure-bind-domain
+
+on:
+  workflow_dispatch:
+    inputs:
+      hostname:
+        description: Custom domain already pointed at the environment (A record) with asuid TXT in place
+        default: spiritualcorner.com
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  bind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Bind custom domain with managed certificate
+        env:
+          HOSTNAME: ${{ github.event.inputs.hostname }}
+          APP: panchang-prod-web
+          ENV_NAME: panchang-prod-env
+          RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt extension.dynamic_install_allow_preview=true
+          az containerapp hostname add --hostname "$HOSTNAME" --name "$APP" --resource-group "$RG"
+          az containerapp hostname bind --hostname "$HOSTNAME" --name "$APP" --resource-group "$RG" --environment "$ENV_NAME" --validation-method HTTP
+          az containerapp hostname list --name "$APP" --resource-group "$RG" -o table
