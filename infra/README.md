@@ -70,7 +70,11 @@ the manual binding job cannot modify ingress during a deployment.
 - `prod` is for the existing live site. The deployment stops before the ARM update
   if it cannot read `panchang-prod-web`, or if `spiritualcorner.com` or
   `www.spiritualcorner.com` lacks an enabled SNI certificate binding. After
-  deployment it checks both HTTPS endpoints with certificate verification.
+  deployment it checks both HTTPS endpoints with certificate verification,
+  then runs fixed Panchang snapshot, day, month, natal chart and auspicious
+  search examples through each public web hostname. A failed request or a
+  wrong result fails the workflow even when the homepage is healthy. This
+  reports a failed check after rollout; it does not automatically roll back.
 - If a binding is already missing, first confirm DNS and use **Actions →
   azure-bind-domain** on `main` for that hostname. Wait for it to finish before
   submitting the next hostname. A brand-new production environment must be

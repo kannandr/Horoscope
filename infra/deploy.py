@@ -11,6 +11,43 @@ TEMPLATE = Path(__file__).parent / "bicep" / "main.bicep"
 PROD_HOSTS = ("spiritualcorner.com", "www.spiritualcorner.com")
 
 
+def verify_calculations(host):
+    """Check deterministic results through the same public routes as the UI."""
+    observer = {
+        "latitude": 37.6819, "longitude": -121.768,
+        "timezone": "America/Los_Angeles", "engine": "meeus", "ayanamsha": "lahiri",
+    }
+
+    def check(route, payload, valid):
+        url = f"https://{host}/api/{route}"
+        response = subprocess.check_output([
+            "curl", "--fail", "--silent", "--show-error",
+            "--retry", "2", "--retry-all-errors", "--connect-timeout", "5",
+            "--max-time", "30", "--json", json.dumps({**observer, **payload}), url,
+        ])
+        try:
+            if not valid(json.loads(response)):
+                raise ValueError("unexpected calculation result")
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ValueError(f"Calculation check failed: {url}: {exc}") from exc
+        print(f"Verified calculation: {url}")
+
+    check("panchang/snapshot", {"when_local": "2026-12-08T08:00:00"},
+          lambda r: r["angas"]["tithi_name"] == "Amavasya" and r["next_tithi_end_jd"] > r["jd_ut"])
+    check("panchang/day", {"date": "2026-12-19", "day_mode": "civil_midnight"},
+          lambda r: len(r["hora"]) == 24 and r["nakshatra_intervals"][1]["name"] == "Ashwini")
+    check("panchang/month", {"year": 2026, "month": 12},
+          lambda r: len(r["days"]) == 31 and all(day["tithi_intervals"] for day in r["days"]))
+    check("horoscope/basic", {
+        "birth_local": "1990-08-15T14:32:00", "as_of_local": "2026-12-18T12:00:00",
+        "dasha_horizon_years": 2,
+    }, lambda r: r["birth"]["utc_iso"] == "1990-08-15T21:32:00Z" and
+        len(r["grahas"]) == len(r["extensions"]["navamsa_d9"]["grahas"]) == 9)
+    check("muhurta/search", {
+        "date_start": "2026-12-18", "date_end": "2026-12-20", "min_duration_minutes": 45,
+    }, lambda r: bool(r["windows"]) and all(w["duration_minutes"] >= 45 for w in r["windows"]))
+
+
 def az_json(*args):
     return json.loads(subprocess.check_output(["az", *args, "--output", "json"]))
 
@@ -111,6 +148,8 @@ def deploy(env):
                 "--connect-timeout", "5", "--max-time", "15", f"https://{host}/",
             ], check=True)
             print(f"Verified HTTPS: {host}")
+        for host in PROD_HOSTS:
+            verify_calculations(host)
 
 
 if __name__ == "__main__":
