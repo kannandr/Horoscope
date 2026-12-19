@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatDateLong } from "@/app/lib/api";
 import { isLanguage, languages, translator, type Language, type Translator } from "@/app/lib/messages";
 import { translateTerm } from "@/app/lib/terms";
@@ -14,18 +14,26 @@ const LanguageContext = createContext<{
   formatDateLong: (iso: string) => string;
 } | null>(null);
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, changeLanguage] = useState<Language>("en");
+// Render server defaults during hydration, then read client-only preferences.
+const subscribe = () => () => {};
+export function useHydrated() {
+  return useSyncExternalStore(subscribe, () => true, () => false);
+}
 
-  // Match the server's initial English render. Storage may be blocked in private browsing.
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (isLanguage(saved)) changeLanguage(saved);
-    } catch {
-      // Switching languages still works in memory.
-    }
-  }, []);
+function savedLanguage(): Language {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (isLanguage(saved)) return saved;
+  } catch {
+    // Switching languages still works in memory.
+  }
+  return "en";
+}
+
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const hydrated = useHydrated();
+  const [selected, changeLanguage] = useState<Language | null>(null);
+  const language = selected ?? (hydrated ? savedLanguage() : "en");
 
   const value = useMemo(() => ({
     language,

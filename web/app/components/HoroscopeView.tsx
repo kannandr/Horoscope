@@ -13,8 +13,6 @@ type GeocodeResponse = {
 
 type BirthPlace = {
   label: string;
-  query: string;
-  timezone: string;
   latitude: number;
   longitude: number;
 };
@@ -280,39 +278,40 @@ function datePart(value: string): string {
 }
 
 function activeMahadasha(chart: HoroscopeResponse) {
-  const asOf = chart.dasha_bhukti.window.as_of_local;
-  return chart.dasha_bhukti.mahadashas.find((d) => d.start_local <= asOf && asOf < d.end_local) ?? null;
+  const asOf = chart.dasha_bhukti.window.as_of_jd_ut;
+  return chart.dasha_bhukti.mahadashas.find((d) => d.start_jd_ut <= asOf && asOf < d.end_jd_ut) ?? null;
 }
 
 function activeAntardasha(chart: HoroscopeResponse) {
-  const asOf = chart.dasha_bhukti.window.as_of_local;
+  const asOf = chart.dasha_bhukti.window.as_of_jd_ut;
   const maha = activeMahadasha(chart);
-  return maha?.antardashas.find((d) => d.start_local <= asOf && asOf < d.end_local) ?? null;
+  return maha?.antardashas.find((d) => d.start_jd_ut <= asOf && asOf < d.end_jd_ut) ?? null;
 }
 
 export function HoroscopeView({
   observer,
-  placeLabel,
-  placeSearch
+  placeLabel
 }: {
   observer: Observer;
   placeLabel: string;
-  placeSearch: string;
 }) {
   const { language, t, term, formatDateLong } = useLanguage();
   const english = language === "en";
   const [birthDate, setBirthDate] = useState("1990-01-01");
   const [birthTime, setBirthTime] = useState("06:00:00");
-  const [place, setPlace] = useState<BirthPlace>({
-    label: placeLabel,
-    query: placeSearch || placeLabel,
-    timezone: observer.timezone,
-    latitude: observer.latitude,
-    longitude: observer.longitude
-  });
-  const [dirtyPlace, setDirtyPlace] = useState(false);
+  // Only a resolved header location can seed the form. A typed birth city
+  // must be resolved separately before it can supply coordinates.
+  const [birthPlace, setBirthPlace] = useState<BirthPlace | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const place = birthPlace ?? { ...observer, label: placeLabel };
   const [dashaHorizonYears, setDashaHorizonYears] = useState(20);
-  const [chart, setChart] = useState<HoroscopeResponse | null>(null);
+  const [result, setResult] = useState<HoroscopeResponse | null>(null);
+  const birthLocal = `${birthDate}T${normalizeTime(birthTime)}`;
+  const chart = result && draft === null && result.birth.birth_local === birthLocal &&
+    result.birth.timezone === observer.timezone && result.birth.latitude === place.latitude &&
+    result.birth.longitude === place.longitude && result.frame.engine === observer.engine &&
+    result.frame.ayanamsha === observer.ayanamsha &&
+    result.dasha_bhukti.window.horizon_years_after_as_of === dashaHorizonYears ? result : null;
   const [failure, setFailure] = useState<HoroscopeFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -328,21 +327,19 @@ export function HoroscopeView({
   }
 
   async function resolvePlace(): Promise<BirthPlace> {
-    if (!dirtyPlace) return place;
-    const query = place.query.trim();
+    if (draft === null) return place;
+    const query = draft.trim();
     if (!query) throw new Error(LOCATION_REQUIRED);
     const result = await postJson<GeocodeResponse>("/api/location/geocode", { query });
     const hit = result.hits[0];
     if (!hit) throw new Error(NO_MATCH);
     const next = {
       label: hit.label,
-      query,
-      timezone: hit.timezone || place.timezone,
       latitude: hit.latitude,
       longitude: hit.longitude
     };
-    setPlace(next);
-    setDirtyPlace(false);
+    setBirthPlace(next);
+    setDraft(null);
     return next;
   }
 
@@ -350,22 +347,22 @@ export function HoroscopeView({
     e.preventDefault();
     setBusy(true);
     setFailure(null);
-    let geocoding = dirtyPlace;
+    let geocoding = draft !== null;
     try {
       const birthPlace = await resolvePlace();
       geocoding = false;
       const data = await postJson<HoroscopeResponse>("/api/horoscope/basic", {
-        birth_local: `${birthDate}T${normalizeTime(birthTime)}`,
-        timezone: birthPlace.timezone,
+        birth_local: birthLocal,
+        timezone: observer.timezone,
         latitude: birthPlace.latitude,
         longitude: birthPlace.longitude,
         ayanamsha: observer.ayanamsha,
         engine: observer.engine,
         dasha_horizon_years: dashaHorizonYears
       });
-      setChart(data);
+      setResult(data);
     } catch (err) {
-      setChart(null);
+      setResult(null);
       setFailure({ raw: err instanceof Error ? err.message : "Horoscope calculation failed", geocoding });
     } finally {
       setBusy(false);
@@ -399,11 +396,9 @@ export function HoroscopeView({
         <label className="horoscope-place-field">
           <span className="anga-label">{t("Birth location")}</span>
           <input
-            value={place.query}
-            onChange={(e) => {
-              setPlace({ ...place, query: e.target.value });
-              setDirtyPlace(true);
-            }}
+            value={draft ?? place.label}
+            disabled={busy}
+            onChange={(e) => setDraft(e.target.value)}
             placeholder={t("City, temple, hospital, or address")}
             autoComplete="off"
           />
@@ -425,10 +420,8 @@ export function HoroscopeView({
       </form>
 
       <div className="horoscope-place-meta">
-        <span>{place.label}</span>
-        <span>
-          {place.latitude.toFixed(4)}°, {place.longitude.toFixed(4)}° · {place.timezone}
-        </span>
+        {draft === null && <span>{place.label} · {place.latitude.toFixed(4)}°, {place.longitude.toFixed(4)}°</span>}
+        <span>{t("Timezone")}: {observer.timezone}</span>
       </div>
 
       {notice ? (
@@ -577,7 +570,7 @@ export function HoroscopeView({
               </span>
             </div>
             <ol className="dasha-list">
-              {chart.dasha_bhukti.mahadashas.slice(0, 8).map((dasha) => (
+              {chart.dasha_bhukti.mahadashas.map((dasha) => (
                 <li
                   key={`${dasha.lord}-${dasha.start_local}`}
                   className={dasha === activeDasha ? "active" : ""}

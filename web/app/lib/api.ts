@@ -218,6 +218,7 @@ export type HoroscopeResponse = {
     };
     window: {
       as_of_local: string;
+      as_of_jd_ut: number;
       horizon_end_local: string;
       horizon_years_after_as_of: number;
       timezone: string;
@@ -226,12 +227,16 @@ export type HoroscopeResponse = {
       lord: string;
       lord_display_en: string;
       lord_display_ta: string;
+      start_jd_ut: number;
+      end_jd_ut: number;
       start_local: string;
       end_local: string;
       antardashas: Array<{
         lord: string;
         lord_display_en: string;
         lord_display_ta: string;
+        start_jd_ut: number;
+        end_jd_ut: number;
         start_local: string;
         end_local: string;
       }>;

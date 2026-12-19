@@ -56,6 +56,15 @@ test("localized examples, native digits and date ranges produce equivalent searc
   }
   const explicit = parseMuhurtaQuery("२०२६-१२-०५ से २०२६-१२-०८", "2026-01-01");
   assert.deepEqual([explicit.date_start, explicit.date_end], ["2026-12-05", "2026-12-08"]);
+  for (const [text, minutes] of [
+    ["two and a half hours tomorrow", 150], ["3 and a half hrs", 210],
+    ["one and a half hours", 90], ["half an hour", 30], ["2 hours 30 minutes", 150]
+  ] as const) {
+    assert.equal(parseMuhurtaQuery(text, "2026-12-19").min_duration_minutes, minutes, text);
+  }
+  const longRange = parseMuhurtaQuery("2027-02-01 to 2027-05-01", "2026-12-19");
+  assert.equal(longRange.date_end, "2027-04-03");
+  assert.match(longRange.interpretation, /2027-04-03/);
 });
 
 // Synthetic inputs and service responses; no credentials or network needed.
@@ -81,12 +90,12 @@ const chart = {
   frame: { engine: "meeus", ayanamsha: "lahiri", ayanamsha_deg: 24 },
   tamil_calendar_hint: tamil, panchang_at_birth: angas,
   dasha_bhukti: {
-    window: { as_of_local: span.start_local, horizon_end_local: span.end_local },
+    window: { as_of_local: span.start_local, as_of_jd_ut: 2461376, horizon_end_local: span.end_local, horizon_years_after_as_of: 20 },
     moon_at_birth: {
       nakshatra_name: "Rohini", balance_of_starting_mahadasha_at_birth_days: 100,
       starting_mahadasha_lord: "moon"
     },
-    mahadashas: [{ ...span, lord: "moon", lord_display_en: "Moon", antardashas: [] }]
+    mahadashas: [{ ...span, start_jd_ut: 2461375, end_jd_ut: 2461377, lord: "moon", lord_display_en: "Moon", antardashas: [] }]
   }
 };
 
@@ -116,7 +125,7 @@ test("switch languages across the five views without re-fetching, losing inputs 
         ...span, label: "Strong candidate", duration_minutes: input.min_duration_minutes,
         score: 85, reasons: ["Favorable nakshatra: Rohini"], exclusions: ["Overlaps Rahu Kalam"]
       }] });
-      case "/api/horoscope/basic": return Response.json(chart);
+      case "/api/horoscope/basic": return Response.json({ ...chart, birth: input });
       default: throw new Error(`Unexpected request to ${url}`);
     }
   };
