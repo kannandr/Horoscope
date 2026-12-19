@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -139,6 +140,14 @@ test("switch languages across the five views without re-fetching, losing inputs 
     await act(async () => root.render(<Home />));
     assert.equal(picker().value, "en");
     assert.equal(picker().options.length, 5);
+    // Native selects can ignore padding. The globe must reserve its own space.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+    document.head.appendChild(style);
+    const globe = container.querySelector(".language-picker > svg")!;
+    assert.equal(globe.nextElementSibling, picker());
+    assert.ok(!["absolute", "fixed"].includes(window.getComputedStyle(globe).position));
+    assert.ok(parseFloat(window.getComputedStyle(globe.parentElement!).gap) > 0);
     const targets = [".day-cell .nakshatra .name", ".week-row .nakshatra .name",
       ".daily .anga-name", ".auspicious-reasons", ".graha-rashi"];
     for (const [index, selector] of targets.entries()) {
