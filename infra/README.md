@@ -14,6 +14,7 @@ This folder contains the Container Apps deployment.
 
 - `acrName`: **short name** of a Container Registry that already exists in the same resource group (5–50 alphanumeric characters, globally unique in Azure). The GitHub Action creates the registry on first run if it is missing.
 - `webImage`, `apiImage`, `mcpImage`, `muhurtaImage`, `horoscopeImage`: full ACR image references (e.g. `myregistry.azurecr.io/panchang-web:abc123`).
+- `webCustomDomains`: current web ingress bindings (`name`, `bindingType`, `certificateId` where present). Required, with **no default**. The deployment script supplies this from the target app.
 - `mcpSharedSecret`: shared password stored as a Container Apps secret and exposed to **both** MCP containers as `MCP_SHARED_SECRET`.
 
 The deployment intentionally creates no application database. State is limited to
@@ -25,7 +26,7 @@ The `platform` workflow (manual `workflow_dispatch`):
 
 1. Creates the resource group and ACR if they do not exist.
 2. Builds the images in ACR with `az acr build` (`panchang-api`, `panchang-mcp`, `horoscope-mcp`, `muhurta-api`, `panchang-web`).
-3. Deploys `infra/bicep/main.bicep`, which references the **existing** registry and provisions Log Analytics, App Insights, the Container Apps environment, and the apps.
+3. Runs `infra/deploy.py` to read the web app's current custom domains, deploy `infra/bicep/main.bicep` with those bindings and verify them afterward.
 
 Set repository **Variables** (Settings → Secrets and variables → Actions → Variables):
 
@@ -55,7 +56,30 @@ In GitHub: **Actions** → **platform** → **Run workflow**, and set the `envir
 
 That run signs in with the Actions OIDC secrets listed above. It does not read a local Azure CLI login.
 
-The deploy job runs only on `workflow_dispatch` (not on every push). Pushes still run **test** (Rust + Next build).
+The deploy job runs only on `workflow_dispatch` (not on every push). Pushes and PRs test the deployment logic, compile and check the Bicep template, and run the Rust and web checks.
+
+### HTTPS on redeploy
+
+Azure replaces the web ingress configuration on update. Omitting `customDomains`
+can detach hostnames even when DNS and managed certificates are still valid.
+The deploy job passes **all** current bindings into the same update, including
+extra hostnames, then compares the names, binding types and certificate IDs.
+`platform` and `azure-bind-domain` share the production concurrency group so
+the manual binding job cannot modify ingress during a deployment.
+
+- `prod` is for the existing live site. The deployment stops before the ARM update
+  if it cannot read `panchang-prod-web`, or if `spiritualcorner.com` or
+  `www.spiritualcorner.com` lacks an enabled SNI certificate binding. After
+  deployment it checks both HTTPS endpoints with certificate verification.
+- If a binding is already missing, first confirm DNS and use **Actions →
+  azure-bind-domain** on `main` for that hostname. Wait for it to finish before
+  submitting the next hostname. A brand-new production environment must be
+  provisioned and its domains bound separately before using this update path.
+- Other environments such as `stg` can bootstrap without domains after a
+  successful app inventory. No production certificates are copied to staging.
+
+Use a new run from the updated `main` branch, not a rerun of an old workflow
+that predates domain preservation.
 
 ## Outputs (after deploy)
 
@@ -69,20 +93,14 @@ Bicep outputs include `webUrl`, `mcpUrl`, and `horoscopeMcpUrl`.
 
 ## Local / CLI deploy (same Bicep)
 
-Create the group and registry, build and push images, then:
+Create the group and registry, build and push all five images with the same tag,
+and sign in to the target subscription with the Azure CLI. From the repository
+root, with `MCP_SHARED_SECRET` already exported, use the same deployment script:
 
 ```bash
-az deployment group create \
-  --resource-group "$AZURE_RESOURCE_GROUP" \
-  --template-file infra/bicep/main.bicep \
-  --parameters \
-    environmentName=stg \
-    location=westus3 \
-    acrName="$AZURE_REGISTRY_NAME" \
-    webImage="${AZURE_REGISTRY_NAME}.azurecr.io/panchang-web:TAG" \
-    apiImage="${AZURE_REGISTRY_NAME}.azurecr.io/panchang-api:TAG" \
-    mcpImage="${AZURE_REGISTRY_NAME}.azurecr.io/panchang-mcp:TAG" \
-    muhurtaImage="${AZURE_REGISTRY_NAME}.azurecr.io/muhurta-api:TAG" \
-    horoscopeImage="${AZURE_REGISTRY_NAME}.azurecr.io/horoscope-mcp:TAG" \
-    mcpSharedSecret="$MCP_SHARED_SECRET"
+RESOURCE_GROUP="$AZURE_RESOURCE_GROUP" REGISTRY_NAME="$AZURE_REGISTRY_NAME" \
+  LOCATION="${AZURE_LOCATION:-westus3}" ENVIRONMENT_NAME=stg GITHUB_SHA=TAG \
+  python3 infra/deploy.py
 ```
+
+To test the handoff without Azure credentials, run `python3 -m unittest discover -s infra -v`.

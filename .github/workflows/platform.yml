@@ -26,6 +26,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test domain preservation and compile Azure template
+        shell: bash
+        run: |
+          python3 -m unittest discover -s infra
+          az bicep build --file infra/bicep/main.bicep --stdout |
+            jq -e --arg binding "[parameters('webCustomDomains')]" '
+              .parameters.webCustomDomains.type == "array"
+              and (.parameters.webCustomDomains | has("defaultValue") | not)
+              and ([.resources[] | select(.properties.configuration.ingress.targetPort == 3000)
+                | .properties.configuration.ingress.customDomains] == [$binding])'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -45,6 +55,9 @@ jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch'
     needs: test
+    concurrency:
+      group: panchang-web-${{ inputs.environment || 'stg' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,18 +87,7 @@ jobs:
         run: az acr build --registry "$REGISTRY_NAME" --image "horoscope-mcp:${GITHUB_SHA}" --file rust/crates/horoscope-mcp/Dockerfile .
       - name: Build and push web image
         run: az acr build --registry "$REGISTRY_NAME" --image "panchang-web:${GITHUB_SHA}" --file web/Dockerfile .
-      - name: Deploy Container Apps
-        run: >
-          az deployment group create
-          --resource-group "$RESOURCE_GROUP"
-          --template-file infra/bicep/main.bicep
-          --parameters
-          environmentName="$ENVIRONMENT_NAME"
-          location="$LOCATION"
-          acrName="$REGISTRY_NAME"
-          webImage="${REGISTRY_NAME}.azurecr.io/panchang-web:${GITHUB_SHA}"
-          apiImage="${REGISTRY_NAME}.azurecr.io/panchang-api:${GITHUB_SHA}"
-          mcpImage="${REGISTRY_NAME}.azurecr.io/panchang-mcp:${GITHUB_SHA}"
-          muhurtaImage="${REGISTRY_NAME}.azurecr.io/muhurta-api:${GITHUB_SHA}"
-          horoscopeImage="${REGISTRY_NAME}.azurecr.io/horoscope-mcp:${GITHUB_SHA}"
-          mcpSharedSecret="${{ secrets.MCP_SHARED_SECRET }}"
+      - name: Deploy Container Apps and verify web domain bindings
+        env:
+          MCP_SHARED_SECRET: ${{ secrets.MCP_SHARED_SECRET }}
+        run: python3 infra/deploy.py
