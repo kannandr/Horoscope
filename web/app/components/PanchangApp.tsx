@@ -159,8 +159,6 @@ function sameMonth(a: { year: number; month: number }, b: { year: number; month:
   return a.year === b.year && a.month === b.month;
 }
 
-const MAX_TX_PER_CELL = 5;
-
 const TITHI_GLYPH = "◐";
 const PURNIMA_GLYPH = "●";
 const AMAVASYA_GLYPH = "○";
@@ -244,6 +242,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
   const [error, setError] = useState<Message | null>(null);
   const [dayDetailNotice, setDayDetailNotice] = useState<DayDetailNotice | null>(null);
   const requestId = useRef(0);
+  const dayTab = useRef<HTMLButtonElement>(null);
 
   async function fetchMonth(year: number, month_: number, obs: Observer): Promise<MonthResponse> {
     return postJson<MonthResponse>("/api/panchang/month", { year, month: month_, ...obs });
@@ -411,9 +410,9 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
      also snap the snapshot time to "now" in the observer's timezone so the
      first fetch reflects the real wall clock instead of whatever stale time
      was last set. */
-  function switchView(v: View) {
+  function switchView(v: View, nextDate = date) {
     setView(v);
-    if (v === "day" && liveTime && date === todayIso) {
+    if (v === "day" && liveTime && nextDate === todayIso) {
       const now = new Date();
       const today = isoDateInTz(now, observer.timezone);
       const nowT = nowTimeInTz(observer.timezone, now);
@@ -422,8 +421,15 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
       setTime(nowT);
       void compute(v, today, observer, nowT, muhurtaQuery, now);
     } else {
-      void compute(v);
+      setDate(nextDate);
+      void compute(v, nextDate);
     }
+  }
+
+  function openDay(iso: string) {
+    switchView("day", iso);
+    dayTab.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0 });
   }
 
   /* Keyboard shortcuts: M/W/D/A/H for views, T for today, ←/→ for prev/next, / to focus search.
@@ -803,6 +809,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
             <button
               key={v}
               role="tab"
+              ref={v === "day" ? dayTab : undefined}
               aria-selected={view === v}
               tabIndex={view === v ? 0 : -1}
               onClick={() => switchView(v)}
@@ -819,10 +826,10 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
         </div>
       )}
 
-      {(view === "month" || view === "week") && <Legend />}
+      {(view === "month" || view === "week") && <Legend month={view === "month"} />}
       <div key={view} className="view-fade view-area">
         {view === "month" && (
-          <MonthGrid month={month} anchorDate={date} todayIso={todayIso} busy={busy} />
+          <MonthGrid month={month} anchorDate={date} todayIso={todayIso} busy={busy} onOpenDay={openDay} />
         )}
         {view === "week" && <WeekStrip days={weekDays} todayIso={todayIso} busy={busy} />}
         {view === "day" && (
@@ -953,23 +960,29 @@ function ThemeToggle() {
   );
 }
 
-function Legend() {
+function Legend({ month }: { month: boolean }) {
   const { t } = useLanguage();
   return (
-    <div className="tx-legend" aria-hidden>
+    <div className="tx-legend">
       <span className="legend-item">
         <span className="legend-pill tithi">{TITHI_GLYPH} {t("Tithi")}</span>
       </span>
       <span className="legend-item">
         <span className="legend-pill nakshatra">{NAKSHATRA_GLYPH} {t("Nakshatra")}</span>
       </span>
-      <span className="sep" />
-      <span className="legend-item">
-        <span className="marker start" /> {t("starts")}
-      </span>
-      <span className="legend-item">
-        <span className="marker end" /> {t("ends")}
-      </span>
+      {month ? (
+        <span className="month-hint">{t("Times show when the next period starts. Select a day for details.")}</span>
+      ) : (
+        <>
+          <span className="sep" />
+          <span className="legend-item">
+            <span className="marker start" /> {t("starts")}
+          </span>
+          <span className="legend-item">
+            <span className="marker end" /> {t("ends")}
+          </span>
+        </>
+      )}
     </div>
   );
 }
@@ -978,12 +991,14 @@ function MonthGrid({
   month,
   anchorDate,
   todayIso,
-  busy
+  busy,
+  onOpenDay
 }: {
   month: MonthResponse | null;
   anchorDate: string;
   todayIso: string;
   busy: boolean;
+  onOpenDay: (iso: string) => void;
 }) {
   const { t, language } = useLanguage();
   const weekdays = useMemo(() => {
@@ -1025,6 +1040,7 @@ function MonthGrid({
               day={cell}
               isAnchor={cell.date === anchorDate}
               isToday={cell.date === todayIso}
+              onOpenDay={onOpenDay}
             />
           ) : (
             <div key={`pad-${idx}`} className="day-cell pad" aria-hidden />
@@ -1050,20 +1066,19 @@ function buildMonthCells(days: MonthResponse["days"]): Array<MonthResponse["days
 function DayCell({
   day,
   isAnchor,
-  isToday
+  isToday,
+  onOpenDay
 }: {
   day: MonthResponse["days"][number];
   isAnchor: boolean;
   isToday: boolean;
+  onOpenDay: (iso: string) => void;
 }) {
-  const { t, term, language } = useLanguage();
+  const { t, language, formatDateLong } = useLanguage();
   const dt = new Date(`${day.date}T00:00:00Z`);
   const cellNumber = dt.getUTCDate();
   const weekday = dt.toLocaleString(language, { weekday: "short", timeZone: "UTC" });
   const isWeekend = dt.getUTCDay() === 0 || dt.getUTCDay() === 6;
-  const events = transitionEventsForDate(day);
-  const visible = events.slice(0, MAX_TX_PER_CELL);
-  const overflow = events.length - visible.length;
   return (
     <article
       className={[
@@ -1076,23 +1091,55 @@ function DayCell({
         .join(" ")}
       aria-label={day.date}
     >
-      <header className="day-head">
-        <span className="day-num">{cellNumber}</span>
-        <span className="day-weekday">{weekday}</span>
-      </header>
-      <div className="lead-stack">
-        <p className="lead tithi">
-          <span className="glyph" aria-hidden>{tithiGlyph(day.tithi_leader)}</span>
-          <span className="name">{term(day.tithi_leader ?? "—")}</span>
-        </p>
-        <p className="lead nakshatra">
-          <span className="glyph" aria-hidden>{NAKSHATRA_GLYPH}</span>
-          <span className="name">{term(day.nakshatra_leader ?? "—")}</span>
-        </p>
-      </div>
-      <TransitionList events={visible} compact />
-      {overflow > 0 && <p className="overflow">{t("+{count} more", { count: overflow })}</p>}
+      <button
+        type="button"
+        className="day-open"
+        aria-current={isToday ? "date" : undefined}
+        onClick={() => onOpenDay(day.date)}
+      >
+        <span className="day-head" aria-hidden>
+          <span className="day-num">{cellNumber}</span>
+          <span className="day-weekday">{weekday}</span>
+          {isToday && <span className="today-label">{t("Today")}</span>}
+        </span>
+        <span className="sr-only">{formatDateLong(day.date)}</span>
+        <MonthPeriod kind="tithi" leader={day.tithi_leader} intervals={day.tithi_intervals} />
+        <MonthPeriod kind="nakshatra" leader={day.nakshatra_leader} intervals={day.nakshatra_intervals} />
+      </button>
     </article>
+  );
+}
+
+// The first interval is active at midnight. Each following interval starts
+// exactly when its predecessor ends, so a boundary needs only one label.
+function MonthPeriod({ kind, leader, intervals }: {
+  kind: AngaKind;
+  leader?: string | null;
+  intervals: MonthResponse["days"][number]["tithi_intervals"];
+}) {
+  const { t, term } = useLanguage();
+  const first = intervals[0]?.name ?? leader;
+  return (
+    <span className={`month-period ${kind}`}>
+      <span className="period-leader">
+        <span className="glyph" aria-hidden>{kind === "tithi" ? tithiGlyph(first) : NAKSHATRA_GLYPH}</span>
+        <span className="sr-only">{t(kind === "tithi" ? "Tithi" : "Nakshatra")}: </span>
+        <span className="name">{term(first ?? "—")}</span>
+      </span>
+      {intervals.slice(1).map((next) => {
+        const time = timeOnly(next.start_local);
+        return (
+          <span className="period-change" key={next.start_jd_ut}>
+            <span className="change-time">
+              <time dateTime={next.start_local} title={time}>{time.slice(0, 5)}</time>
+              <span className="change-arrow" aria-hidden>→</span>
+            </span>
+            <span className="sr-only">{t("starts")}: </span>
+            <span className="name">{term(next.name)}</span>
+          </span>
+        );
+      })}
+    </span>
   );
 }
 
@@ -1179,35 +1226,6 @@ function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday
         )}
       </div>
     </article>
-  );
-}
-
-function TransitionList({ events, compact = false }: { events: TransitionEvent[]; compact?: boolean }) {
-  const { t, term } = useLanguage();
-  if (events.length === 0) {
-    return <p className="no-tx">{t("No transitions on this day.")}</p>;
-  }
-  return (
-    <ul className={`tx-list${compact ? " compact" : ""}`}>
-      {events.map((event, index) => (
-        <li
-          key={`${event.kind}-${event.name}-${event.action}-${event.timeLocal}-${index}`}
-          className={`tx-row ${event.kind} ${event.action}`}
-        >
-          <span className="glyph" aria-hidden>
-            {event.kind === "tithi" ? tithiGlyph(event.name) : NAKSHATRA_GLYPH}
-          </span>
-          <span className="name">
-            {term(event.name)}
-            {event.pada ? <span className="pada">·{event.pada}</span> : null}
-          </span>
-          <span className={`time ${event.action === "starts" ? "start" : "end"}`}>
-            <span className="marker" aria-label={t(event.action)} role="img" />
-            {timeOnly(event.timeLocal)}
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }
 

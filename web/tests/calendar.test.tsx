@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
 import { act } from "react";
+import { translateTerm } from "../app/lib/terms";
 import Home from "../app/page";
 
 const pacific = "America/Los_Angeles";
@@ -28,6 +30,7 @@ async function mount(t: TestContext, fetcher: typeof fetch) {
   }) as typeof window.setInterval;
   await act(async () => root.render(<Home />));
   return {
+    resize: (width: number) => dom.happyDOM.setViewport({ width }),
     tick: () => act(async () => tick()),
     click: (selector: string) => act(async () => document.querySelector<HTMLElement>(selector)!.click()),
     zone: (value: string) => act(async () => {
@@ -116,4 +119,82 @@ test("older responses cannot replace a newer month's calendar", async (t) => {
   await act(async () => replies[1]());
   await act(async () => replies[0]());
   assert.equal(document.querySelector(".month-grid article")?.getAttribute("aria-label"), "2027-01-01");
+});
+
+test("month groups each change once in all five languages and opens the selected date", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-19T12:00:00-08:00") });
+  const date = "2026-12-01";
+  const start = "2026-11-30T11:00:00-08:00";
+  const end = "2026-12-02T09:24:10-08:00";
+  const morning = `${date}T09:45:59-08:00`;
+  const evening = `${date}T19:26:03-08:00`;
+  const days = [{
+    date, tithi_leader: "Ashtami", nakshatra_leader: "Purva Phalguni",
+    tithi_intervals: [
+      { name: "Ashtami", start_local: start, end_local: morning, start_jd_ut: 1 },
+      { name: "Navami", start_local: morning, end_local: end, start_jd_ut: 2 }
+    ],
+    nakshatra_intervals: [
+      { name: "Purva Phalguni", start_local: start, end_local: evening, start_jd_ut: 1 },
+      { name: "Uttara Phalguni", start_local: evening, end_local: end, start_jd_ut: 3 }
+    ]
+  }, {
+    date: "2026-12-02",
+    tithi_intervals: [{ name: "Navami", start_local: morning, end_local: "2026-12-03T00:30:00-08:00" }],
+    nakshatra_intervals: [
+      { name: "Purva Bhadrapada", start_local: evening, start_jd_ut: 3 },
+      { name: "Uttara Bhadrapada", start_local: "2026-12-02T00:15:00-08:00", start_jd_ut: 4 },
+      { name: "Revati", start_local: "2026-12-02T23:42:00-08:00", start_jd_ut: 5 }
+    ]
+  }];
+  const requests: Record<string, string>[] = [];
+  const ui = await mount(t, async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    requests.push(body);
+    if (String(url).endsWith("month")) return Response.json({ ...body, days });
+    return Response.json({ error: "snapshot recorded" }, { status: 400 });
+  });
+  const [first, second] = document.querySelectorAll(".month-grid article");
+  const times = (cell: Element) => Array.from(cell.querySelectorAll("time"), (node) => node.textContent);
+  assert.deepEqual(times(second), ["00:15", "23:42"]);
+  assert.equal(second.querySelectorAll(".tithi .name").length, 1);
+  assert.equal(first.querySelector("time")?.dateTime, morning);
+  assert.equal(first.querySelector("time")?.title, "09:45:59");
+  for (const code of ["en", "ta", "te", "ml", "hi"] as const) {
+    await act(async () => {
+      const picker = document.querySelector<HTMLSelectElement>(".language-picker select")!;
+      picker.value = code;
+      picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    assert.deepEqual(times(first), ["09:45", "19:26"]);
+    assert.deepEqual(Array.from(first.querySelectorAll(".name"), (node) => node.textContent),
+      ["Ashtami", "Navami", "Purva Phalguni", "Uttara Phalguni"].map((name) => translateTerm(code, name)));
+  }
+  assert.equal(requests.length, 1);
+  await ui.click(".month-grid article button");
+  assert.equal(requests.at(-1)?.when_local.slice(0, 10), date);
+  assert.equal(requests.at(-1)?.timezone, pacific);
+  assert.equal(document.activeElement, document.querySelector('[role="tab"][aria-selected="true"]'));
+});
+
+test("month switches from weekday columns to labelled dates without blank rows on small screens", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-19T12:00:00-08:00") });
+  const ui = await mount(t, async (_, init) => Response.json({
+    ...JSON.parse(String(init?.body)),
+    days: [{ date: "2026-12-19", tithi_intervals: [], nakshatra_intervals: [] }]
+  }));
+  const styles = document.createElement("style");
+  styles.textContent = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const display = (selector: string) => window.getComputedStyle(document.querySelector(selector)!).display;
+  assert.ok(document.querySelector('.day-open[aria-current="date"]'));
+  for (const width of [1024, 768, 375]) {
+    ui.resize(width);
+    // happy-dom caches computed styles across viewport changes.
+    document.head.appendChild(styles);
+    const desktop = width === 1024;
+    assert.equal(display(".weekday-row"), desktop ? "grid" : "none");
+    assert.equal(display(".day-weekday"), desktop ? "none" : "block");
+    assert.equal(display(".day-cell.pad"), desktop ? "grid" : "none");
+    styles.remove();
+  }
 });
