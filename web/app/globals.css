@@ -155,6 +155,14 @@ button:disabled { cursor: progress; opacity: 0.55; }
 
 .muted { color: var(--ink-3); }
 .muted-inline { color: var(--ink-3); }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* Stack header + main: do not use a 2-row grid with 5+ children or the 1fr row
    lands on the subbar and pushes month/day content below the fold. */
@@ -586,6 +594,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
    Legend
    ============================================================ */
 .tx-legend {
+  width: 100%;
   max-width: var(--maxw);
   margin: 10px auto 0;
   padding: 0 var(--pad-x);
@@ -600,10 +609,12 @@ button:disabled { cursor: progress; opacity: 0.55; }
   font-weight: 700;
 }
 .tx-legend .legend-item { display: inline-flex; align-items: center; gap: 6px; }
-.tx-legend .glyph {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1;
+.month-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-2);
+  letter-spacing: normal;
+  text-transform: none;
 }
 .tx-legend .legend-pill {
   display: inline-flex;
@@ -670,59 +681,61 @@ button:disabled { cursor: progress; opacity: 0.55; }
   margin: 0 auto;
   padding: 10px var(--pad-x) 36px;
 }
-.weekday-row {
+.weekday-row,
+.month-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  margin-bottom: 8px;
-  padding: 0 6px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
 }
 .weekday-row span {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--ink-3);
-  padding: 6px 8px;
+  padding: 6px 10px;
 }
 .weekday-row span:nth-child(6),
 .weekday-row span:nth-child(7) { color: var(--accent); }
 
 .month-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 4px;
-  background: var(--bg-card);
-  border: 1px solid var(--line);
+  background: var(--line-strong);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
-  padding: 4px;
+  overflow: hidden;
   box-shadow: var(--shadow-sm);
 }
-
 .day-cell {
   min-width: 0;
+  display: grid;
   background: var(--bg-elevated);
-  border-radius: var(--radius-md);
-  padding: 10px 10px 8px;
-  min-height: 148px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  position: relative;
   transition: background 140ms ease;
 }
-.day-cell:hover { background: var(--bg-hover); }
-.day-cell.pad { background: transparent; pointer-events: none; }
+.day-cell.pad { background: var(--bg); pointer-events: none; }
 .day-cell.anchor { background: var(--bg-anchor); }
+.day-cell:hover { background: var(--bg-hover); }
 .day-cell.today {
   background: var(--bg-today);
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
-
+.day-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 7px;
+  padding: 10px;
+  text-align: start;
+  min-width: 0;
+}
+.day-open:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
 .day-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 4px;
 }
 .day-num {
   font-family: var(--font-display);
@@ -733,28 +746,62 @@ button:disabled { cursor: progress; opacity: 0.55; }
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
-.day-cell.today .day-num {
+.weekend .day-num, .today-label { color: var(--accent); }
+.today-label { font-size: 11px; font-weight: 600; }
+.today .day-num {
   display: inline-grid;
   place-items: center;
-  width: 32px; height: 32px;
+  width: 28px; height: 28px;
   background: var(--accent);
-  color: #fff;
+  color: var(--bg-card);
   border-radius: 999px;
   font-size: 17px;
-  margin: -4px -2px -4px -4px;
+  margin: -3px;
   letter-spacing: 0;
 }
 .day-weekday {
-  font-size: 10px;
+  display: none;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-3);
 }
 .day-cell.weekend .day-weekday { color: var(--accent); }
 
-/* Lead anga lines (leader = anga at midnight) */
-.lead-stack { display: flex; flex-direction: column; gap: 3px; }
+/* One line per period at midnight, then one per change. Allow the
+   whole next name to move below the time before breaking a word. */
+.month-period {
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.month-period.tithi { --period-color: var(--tithi); }
+.month-period.nakshatra { --period-color: var(--nakshatra); }
+.period-leader, .period-change {
+  display: flex;
+  align-items: baseline;
+  column-gap: 5px;
+}
+.period-leader { font-weight: 600; }
+.period-leader .glyph, .change-arrow { color: var(--period-color); }
+.period-leader .glyph {
+  flex: 0 0 12px;
+  text-align: center;
+}
+.period-change {
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.change-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.change-arrow { margin-inline-start: 4px; }
+
+/* Week agenda leaders */
 .lead {
   display: flex;
   align-items: baseline;
@@ -775,70 +822,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
 .lead.nakshatra .glyph { color: var(--nakshatra); }
 .lead.nakshatra .name { font-weight: 500; color: var(--ink-2); }
 
-/* Transitions list inside cells */
-.tx-list {
-  list-style: none;
-  margin: 0;
-  padding: 8px 0 0;
-  border-top: 1px dashed var(--line-dashed);
-  display: grid;
-  gap: 5px;
-}
-.tx-list.compact { gap: 4px; }
-.tx-row {
-  display: grid;
-  grid-template-columns: 14px 1fr auto;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 11.5px;
-}
-.tx-row .glyph {
-  color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1;
-  text-align: center;
-}
-.tx-row.tithi .glyph { color: var(--tithi); }
-.tx-row.nakshatra .glyph { color: var(--nakshatra); }
-.tx-row .name {
-  color: var(--ink-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-}
-.tx-row.nakshatra .name { color: var(--ink-3); font-weight: 500; }
-.tx-row .pada {
-  color: var(--ink-4);
-  font-size: 10.5px;
-  margin-left: 4px;
-  font-weight: 500;
-}
-.tx-row .time {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-.tx-row .time.start { color: var(--start); }
-.tx-row .time.end { color: var(--end); }
-.tx-row .time .marker { width: 12px; height: 8px; }
-
 .no-tx { color: var(--ink-4); font-size: 11px; padding-top: 6px; font-style: italic; }
-.overflow {
-  color: var(--ink-3);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  margin-top: 2px;
-  text-transform: uppercase;
-}
 
 /* ============================================================
    Week strip
@@ -1999,12 +1983,6 @@ html:not(:lang(en)) .south-chart {
   grid-template-rows: repeat(4, minmax(84px, auto));
 }
 html:not(:lang(en)) .south-chart-bodies { grid-row: 3; }
-html:not(:lang(en)) .tx-row {
-  grid-template-columns: 14px minmax(0, 1fr);
-  gap: 0 5px;
-}
-html:not(:lang(en)) .tx-row .name { white-space: normal; overflow-wrap: anywhere; }
-html:not(:lang(en)) .tx-row .time { grid-column: 2; }
 .period-row, .auspicious-window-group-head, .auspicious-window-head { flex-wrap: wrap; }
 
 /* ============================================================
@@ -2052,6 +2030,25 @@ html:not(:lang(en)) .tx-row .time { grid-column: 2; }
 }
 @media (max-width: 940px) {
   .place-stack { display: none; }
+  .tx-legend { gap: 6px 10px; }
+  .month-hint { flex-basis: 100%; }
+  .month-grid { grid-template-columns: minmax(0, 1fr); }
+  .weekday-row, .day-cell.pad { display: none; }
+  .day-open {
+    grid-template-columns: 60px repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px;
+    padding: 12px;
+  }
+  .day-head {
+    flex-direction: column;
+    overflow-wrap: anywhere;
+  }
+  .day-weekday { display: block; }
+}
+@media (max-width: 480px) {
+  .day-open { grid-template-columns: 54px minmax(0, 1fr); gap: 8px 12px; }
+  .day-head { grid-row: span 2; }
 }
 @media (max-width: 900px) {
   .subbar { grid-template-columns: 1fr; gap: 10px; }
@@ -2071,9 +2068,6 @@ html:not(:lang(en)) .tx-row .time { grid-column: 2; }
   .timeline-item { grid-template-columns: 1fr; gap: 4px; }
   .tamil-dl { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
   .month-label { font-size: 24px; }
-  .month-grid, .weekday-row { grid-template-columns: 1fr; }
-  .weekday-row { display: none; }
-  .day-cell { min-height: auto; }
   .week-row { grid-template-columns: 1fr; gap: 10px; }
   .week-row-head { flex-direction: row; align-items: baseline; gap: 10px; }
   .week-row-events { grid-template-columns: 1fr; }
