@@ -6,6 +6,14 @@ a versioned HTTP API (`panchang-api`), MCP endpoints (`panchang-mcp` for Panchan
 browser experience is a Next.js / React UI (`web`). Azure Container Apps
 deployment lives under `infra/`.
 
+The language menu in the web header switches between English (default), தமிழ்,
+తెలుగు, മലയാളം and हिन्दी. A browser that allows local storage remembers the
+selection. Switching languages keeps the current inputs and results; the API
+continues to use the same dates, coordinates, time zones and calculation IDs.
+The auspicious-time search recognizes date ranges (`YYYY-MM-DD`), day counts
+and durations in all five languages. It uses the same South Indian preset
+regardless of language.
+
 Useful docs:
 
 - Architecture: [`docs/platform-architecture.md`](https://github.com/kannandr/Horoscope/blob/main/docs/platform-architecture.md)
@@ -32,6 +40,7 @@ cargo run -p muhurta-api
 # 3. Next.js UI (default :3000)
 cd ../web
 npm ci
+npm test  # local component and translation checks; no services needed
 npm run dev
 ```
 
