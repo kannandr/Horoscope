@@ -344,31 +344,35 @@ button:disabled { cursor: progress; opacity: 0.55; }
   gap: 6px;
 }
 .language-picker {
-  position: relative;
   display: inline-flex;
   align-items: center;
-}
-.language-picker svg {
-  position: absolute;
-  left: 10px;
-  color: var(--accent);
-  pointer-events: none;
-}
-.language-picker select {
-  min-height: 36px;
-  padding: 5px 8px 5px 32px;
+  gap: 6px;
+  padding-inline: 10px 6px;
   border: 1px solid var(--line);
   border-radius: 999px;
+  background: var(--bg-card);
+  cursor: pointer;
+}
+/* Native selects can ignore padding on macOS. Keep the globe in its own flex item. */
+.language-picker svg {
+  flex: none;
+  color: var(--accent);
+}
+.language-picker select {
+  min-height: 34px;
+  padding: 0;
+  border: 0;
   background: var(--bg-card);
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
-.language-picker select:focus-visible {
+.language-picker:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.language-picker select:focus { outline: none; }
 .theme-toggle {
   width: 34px;
   height: 34px;
