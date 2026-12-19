@@ -10,9 +10,12 @@ import type {
   SnapshotResponse
 } from "@/app/lib/api";
 import { timeOnly } from "@/app/lib/api";
-import { AuspiciousView } from "@/app/components/AuspiciousView";
+import { LanguagePicker, useLanguage } from "@/app/components/LanguageProvider";
+import type { Message } from "@/app/lib/messages";
+import { translatePaksha } from "@/app/lib/terms";
+import { AuspiciousView, type AuspiciousNotice } from "@/app/components/AuspiciousView";
 import { HoroscopeView } from "@/app/components/HoroscopeView";
-import { parseMuhurtaQuery } from "@/app/lib/muhurtaParse";
+import { DEFAULT_MUHURTA_QUERY, parseMuhurtaQuery } from "@/app/lib/muhurtaParse";
 import {
   panchangDayFromCivilAndSnapshot,
   panchangDayFromSnapshotOnly
@@ -21,42 +24,19 @@ import {
 type View = "month" | "week" | "day" | "auspicious" | "horoscope";
 
 /** Short banner when full-day API is unavailable (still all-local Rust). */
-type DayDetailNotice = { title: string; body: string };
+type DayDetailNotice = { title: Message; body: Message };
 
-/** Short banner shown in the Auspicious tab when muhurta-api or its
-    upstream panchang-mcp degrades. */
-type AuspiciousNotice = { title: string; body: string };
+const viewLabels = {
+  month: "Month", week: "Week", day: "Day", auspicious: "Auspicious", horoscope: "Horoscope"
+} as const satisfies Record<View, Message>;
 
-/** Translate a thrown error from /api/muhurta/search into a user-friendly
-    notice. `postJson` prefixes messages with `${status}:` so we can tell
-    apart wire failures (502/503), MCP auth (401), and bad input (400). */
 function muhurtaNoticeFromError(e: unknown): AuspiciousNotice {
-  const raw = e instanceof Error ? e.message : "Auspicious search failed";
-  const m = raw.match(/^(\d{3}):/);
-  const status = m ? Number(m[1]) : null;
-  if (status === 503) {
-    return {
-      title: "Auspicious search service is unreachable",
-      body: "muhurta-api did not respond. Start it locally with: scripts/restart-api.sh muhurta-api"
-    };
-  }
-  if (status === 502) {
-    return {
-      title: "Panchang core (MCP) is degraded",
-      body:
-        "muhurta-api could not get Panchang data from panchang-mcp (JSON-RPC). Locally: run panchang-mcp on another port (see README), set PANCHANG_MCP_BASE_URL and MCP_SHARED_SECRET on muhurta-api, then restart muhurta-api."
-    };
-  }
-  if (status === 401 || /MCP shared password/.test(raw)) {
-    return {
-      title: "Auspicious search needs MCP credentials",
-      body: "muhurta-api could not authenticate to panchang-mcp. Set MCP_SHARED_SECRET on the muhurta-api container so it can pass it as a Bearer token."
-    };
-  }
-  if (status === 400) {
-    return { title: "We could not understand that request", body: raw };
-  }
-  return { title: "Auspicious search failed", body: raw };
+  return {
+    title: "Auspicious search failed",
+    body: e instanceof Error && e.message.startsWith("400:")
+      ? "Check your dates and search again."
+      : "The service is unavailable. Try again later."
+  };
 }
 
 type GeocodeResponse = {
@@ -170,9 +150,7 @@ function sameMonth(a: { year: number; month: number }, b: { year: number; month:
   return a.year === b.year && a.month === b.month;
 }
 
-const WEEKDAY_HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const MAX_TX_PER_CELL = 5;
-const MAX_TX_PER_WEEK_CARD = 14;
 
 const TITHI_GLYPH = "◐";
 const PURNIMA_GLYPH = "●";
@@ -233,6 +211,7 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
 }
 
 export default function PanchangApp() {
+  const { language, t, term } = useLanguage();
   const [observer, setObserver] = useState<Observer>(defaultObserver);
   const todayIso = useMemo(() => todayIsoInTz(observer.timezone), [observer.timezone]);
   const initialToday = useMemo(() => todayIsoInTz(defaultObserver.timezone), []);
@@ -252,11 +231,9 @@ export default function PanchangApp() {
   const [snapshot, setSnapshot] = useState<SnapshotResponse | null>(null);
   const [muhurta, setMuhurta] = useState<MuhurtaResponse | null>(null);
   const [muhurtaNotice, setMuhurtaNotice] = useState<AuspiciousNotice | null>(null);
-  const [muhurtaQuery, setMuhurtaQuery] = useState(
-    "Find auspicious daytime windows this week for an important event. Prefer at least 45 minutes."
-  );
+  const [muhurtaQuery, setMuhurtaQuery] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const [dayDetailNotice, setDayDetailNotice] = useState<DayDetailNotice | null>(null);
   const didAutoLoad = useRef(false);
 
@@ -268,7 +245,8 @@ export default function PanchangApp() {
     nextView: View = view,
     nextDate: string = date,
     nextObserver: Observer = observer,
-    nextTime: string = time
+    nextTime: string = time,
+    nextQuery = muhurtaQuery
   ) {
     setBusy(true);
     setError(null);
@@ -316,29 +294,22 @@ export default function PanchangApp() {
             day_mode: "civil_midnight",
             ...nextObserver
           });
-        } catch (dayErr) {
-          const dayMsg = dayErr instanceof Error ? dayErr.message : "Day request failed";
-          const looksLikeStaleBinary = /\b404\b/.test(dayMsg);
+        } catch {
           try {
             const civil = await postJson<CivilDayResponse>("/api/panchang/civil-day", {
               date: nextDate,
               ...nextObserver
             });
             pd = panchangDayFromCivilAndSnapshot(civil, snap);
-            detailNotice = looksLikeStaleBinary
-              ? {
-                  title: "Local Panchang server is out of date",
-                  body: "Tithi and Nakshatra ranges are showing, but Tamil calendar and the day caution windows need a newer build of the local engine. Restart it with: cd rust && cargo run -p panchang-api --release"
-                }
-              : {
-                  title: "Partial day detail",
-                  body: "Tithi and Nakshatra ranges are showing. Tamil calendar and the day caution windows did not load this round; try Refresh in a few seconds."
-                };
+            detailNotice = {
+              title: "Partial day detail",
+              body: "Tithi and Nakshatra are available. Refresh to retry the full day."
+            };
           } catch {
             pd = panchangDayFromSnapshotOnly(nextDate, nextObserver.timezone, snap);
             detailNotice = {
-              title: "Local Panchang server is unreachable",
-              body: `Showing only the snapshot Panchang for the time picker. Start the local engine with:  cd rust && cargo run -p panchang-api --release   (raw error: ${dayMsg})`
+              title: "Partial day detail",
+              body: "Only the selected time is available. Try refreshing in a moment."
             };
           }
         }
@@ -346,7 +317,7 @@ export default function PanchangApp() {
         setPanchangDay(pd);
         setDayDetailNotice(detailNotice);
       } else if (nextView === "auspicious") {
-        const parsed = parseMuhurtaQuery(muhurtaQuery, nextDate);
+        const parsed = parseMuhurtaQuery(nextQuery ?? DEFAULT_MUHURTA_QUERY, nextDate);
         try {
           const data = await postJson<MuhurtaResponse>("/api/muhurta/search", {
             date_start: parsed.date_start,
@@ -366,8 +337,8 @@ export default function PanchangApp() {
           setMuhurtaNotice(muhurtaNoticeFromError(muhurtaErr));
         }
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Calculation failed");
+    } catch {
+      setError("Calculation failed. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -411,31 +382,11 @@ export default function PanchangApp() {
     if (view === "day") void compute("day", date, observer, nowT);
   }
 
-  async function runMuhurtaSearch(queryText: string) {
-    setMuhurtaQuery(queryText);
-    setBusy(true);
-    setError(null);
-    try {
-      const parsed = parseMuhurtaQuery(queryText, date);
-      const data = await postJson<MuhurtaResponse>("/api/muhurta/search", {
-        date_start: parsed.date_start,
-        date_end: parsed.date_end,
-        timezone: observer.timezone,
-        latitude: observer.latitude,
-        longitude: observer.longitude,
-        purpose_preset: parsed.purpose_preset,
-        min_duration_minutes: parsed.min_duration_minutes,
-        ayanamsha: observer.ayanamsha,
-        engine: observer.engine
-      });
-      setMuhurta(data);
-      setMuhurtaNotice(null);
-    } catch (e) {
-      setMuhurta(null);
-      setMuhurtaNotice(muhurtaNoticeFromError(e));
-    } finally {
-      setBusy(false);
-    }
+  function runMuhurtaSearch(queryText: string) {
+    // Only user-entered text is language-independent. Let the default follow the picker.
+    const query = queryText === t(DEFAULT_MUHURTA_QUERY) ? null : queryText;
+    setMuhurtaQuery(query);
+    void compute("auspicious", date, observer, time, query);
   }
 
   /* Switch the active view. When entering the day view in live mode we
@@ -551,15 +502,7 @@ export default function PanchangApp() {
        timezone's wall clock; otherwise keep whatever time the user pinned. */
     const nextT = liveTime ? nowTimeInTz(nextObserver.timezone) : time;
     if (liveTime) setTime(nextT);
-    try {
-      await compute(view, date, nextObserver, nextT);
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? `Location updated, but calculation failed: ${e.message}`
-          : "Location updated, but calculation failed."
-      );
-    }
+    await compute(view, date, nextObserver, nextT);
   }
 
   function useBrowserLocation() {
@@ -574,26 +517,26 @@ export default function PanchangApp() {
         const latitude = Number(pos.coords.latitude.toFixed(6));
         const longitude = Number(pos.coords.longitude.toFixed(6));
         let nextObserver: Observer = { ...observer, latitude, longitude };
+        let addressUnavailable = false;
         try {
           const result = await postJson<ReverseResponse>("/api/location/reverse", { latitude, longitude });
           setPlaceLabel(result.label);
           setAddress(result.search_query);
           nextObserver = { ...nextObserver, timezone: result.timezone || observer.timezone };
-        } catch (e) {
-          setError(
-            e instanceof Error
-              ? `Reverse geocode failed (${e.message}); using raw coordinates.`
-              : "Reverse geocode failed; using raw coordinates."
-          );
+        } catch {
+          addressUnavailable = true;
           setPlaceLabel(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
           setAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
         }
         await applyObserverAndRecompute(nextObserver);
+        if (addressUnavailable) {
+          setError((current) => current ?? "Using coordinates because the address was unavailable.");
+        }
         setBusy(false);
       },
-      (err) => {
+      () => {
         setBusy(false);
-        setError(err.message);
+        setError("Could not get your location. Check location permissions or search by name.");
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -609,8 +552,8 @@ export default function PanchangApp() {
     let result: GeocodeResponse;
     try {
       result = await postJson<GeocodeResponse>("/api/location/geocode", { query: address.trim() });
-    } catch (e) {
-      setError(e instanceof Error ? `Address lookup failed: ${e.message}` : "Address lookup failed.");
+    } catch {
+      setError("Address lookup failed.");
       setBusy(false);
       return;
     }
@@ -658,23 +601,23 @@ export default function PanchangApp() {
 
   const heading = useMemo(() => {
     const fmt = (iso: string, opts: Intl.DateTimeFormatOptions) =>
-      dateForDisplay(iso).toLocaleString(undefined, { ...opts, timeZone: "UTC" });
+      dateForDisplay(iso).toLocaleString(language, { ...opts, timeZone: "UTC" });
     if (view === "auspicious") {
       return {
-        title: "Auspicious times",
-        sub: "Tamil / South Indian preset · describe your event below"
+        title: t("Auspicious times"),
+        sub: t("Tamil / South Indian preset · describe your event below")
       };
     }
     if (view === "horoscope") {
       return {
-        title: "Horoscope",
-        sub: "South Indian natal chart via MCP"
+        title: t("Horoscope"),
+        sub: t("South Indian natal chart via MCP")
       };
     }
     if (view === "day") {
       return {
         title: fmt(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
-        sub: "Daily Panchang"
+        sub: t("Daily Panchang")
       };
     }
     if (view === "week") {
@@ -685,46 +628,50 @@ export default function PanchangApp() {
       const span = sameMonth(startMonth, endMonth)
         ? `${fmt(monday, { day: "numeric" })} – ${fmt(sunday, { day: "numeric", month: "long", year: "numeric" })}`
         : `${fmt(monday, { day: "numeric", month: "short" })} – ${fmt(sunday, { day: "numeric", month: "short", year: "numeric" })}`;
-      return { title: span, sub: "Week" };
+      return { title: span, sub: t("Week") };
     }
     return {
       title: fmt(date, { month: "long", year: "numeric" }),
-      sub: "Month"
+      sub: t("Month")
     };
-  }, [date, view]);
+  }, [date, view, language, t]);
 
   const isOnToday = date === todayIso;
+  const previous = t(view === "month" ? "Previous month" : view === "week" ? "Previous week"
+    : view === "auspicious" ? "Shift search window earlier" : "Previous day");
+  const next = t(view === "month" ? "Next month" : view === "week" ? "Next week"
+    : view === "auspicious" ? "Shift search window later" : "Next day");
 
   return (
     <main className="app-shell">
       <header className="appbar">
         <div className="appbar-inner">
           <div className="brand-stack">
-            <span className="brand">Panchang</span>
-            <span className="brand-sub">Vedic Almanac</span>
+            <span className="brand">{t("Panchang")}</span>
+            <span className="brand-sub">{t("Vedic Almanac")}</span>
           </div>
-          <form className="locator" onSubmit={submit} role="search" aria-label="Location search">
+          <form className="locator" onSubmit={submit} role="search" aria-label={t("Location search")}>
             <span className="locator-glyph" aria-hidden>⌕</span>
             <input
               value={address}
-              placeholder="Search city, temple, or address"
+              placeholder={t("Search city, temple, or address")}
               onChange={(e) => setAddress(e.target.value)}
-              aria-label="Location"
+              aria-label={t("Location")}
               autoComplete="off"
               spellCheck={false}
             />
             <button
               type="button"
               className="locator-icon-btn"
-              title="Use current location"
-              aria-label="Use current location"
+              title={t("Use current location")}
+              aria-label={t("Use current location")}
               onClick={useBrowserLocation}
               disabled={busy}
             >
               ⌖
             </button>
             <button type="submit" className="pri" disabled={busy}>
-              {busy ? "…" : "Search"}
+              {busy ? "…" : t("Search")}
             </button>
           </form>
           <div className="appbar-actions">
@@ -738,22 +685,23 @@ export default function PanchangApp() {
                 {observer.latitude.toFixed(3)}°, {observer.longitude.toFixed(3)}°
               </span>
             </div>
+            <LanguagePicker />
             <ThemeToggle />
           </div>
         </div>
         <div className="advanced-bar">
           <details className="advanced">
-            <summary>Calculation settings</summary>
+            <summary>{t("Calculation settings")}</summary>
             <div className="grid">
               <label>
-                Timezone
+                {t("Timezone")}
                 <input
                   value={observer.timezone}
                   onChange={(e) => setObserver({ ...observer, timezone: e.target.value })}
                 />
               </label>
               <label>
-                Latitude
+                {t("Latitude")}
                 <input
                   type="number"
                   step="0.000001"
@@ -762,7 +710,7 @@ export default function PanchangApp() {
                 />
               </label>
               <label>
-                Longitude
+                {t("Longitude")}
                 <input
                   type="number"
                   step="0.000001"
@@ -771,26 +719,26 @@ export default function PanchangApp() {
                 />
               </label>
               <label>
-                Engine
+                {t("Engine")}
                 <select
                   value={observer.engine}
                   onChange={(e) => setObserver({ ...observer, engine: e.target.value as Observer["engine"] })}
                 >
-                  <option value="meeus">Meeus</option>
-                  <option value="surya_mean">Surya mean</option>
+                  <option value="meeus">{term("Meeus")}</option>
+                  <option value="surya_mean">{term("Surya mean")}</option>
                 </select>
               </label>
               <label>
-                Ayanamsha
+                {t("Ayanamsha")}
                 <select
                   value={observer.ayanamsha}
                   onChange={(e) =>
                     setObserver({ ...observer, ayanamsha: e.target.value as Observer["ayanamsha"] })
                   }
                 >
-                  <option value="lahiri">Lahiri</option>
-                  <option value="lahiri_alt_stub">Lahiri alt stub</option>
-                  <option value="raman">Raman</option>
+                  <option value="lahiri">{term("Lahiri")}</option>
+                  <option value="lahiri_alt_stub">{term("Lahiri alt stub")}</option>
+                  <option value="raman">{term("Raman")}</option>
                 </select>
               </label>
             </div>
@@ -800,29 +748,13 @@ export default function PanchangApp() {
 
       <div className="app-main">
       <section className="subbar">
-        <div className="subbar-nav" aria-label="Date navigation">
+        <div className="subbar-nav" aria-label={t("Date navigation")}>
           <button
             type="button"
             className="nav-btn"
             onClick={goPrev}
-            title={
-              view === "month"
-                ? "Previous month"
-                : view === "week"
-                  ? "Previous week"
-                  : view === "auspicious"
-                    ? "Shift window earlier"
-                    : "Previous day"
-            }
-            aria-label={
-              view === "month"
-                ? "Previous month"
-                : view === "week"
-                  ? "Previous week"
-                  : view === "auspicious"
-                    ? "Shift search window earlier"
-                    : "Previous day"
-            }
+            title={previous}
+            aria-label={previous}
           >
             ‹
           </button>
@@ -830,32 +762,16 @@ export default function PanchangApp() {
             type="button"
             className={`nav-btn today-btn${isOnToday ? " active" : ""}`}
             onClick={goToday}
-            title="Jump to today"
+            title={t("Jump to today")}
           >
-            Today
+            {t("Today")}
           </button>
           <button
             type="button"
             className="nav-btn"
             onClick={goNext}
-            title={
-              view === "month"
-                ? "Next month"
-                : view === "week"
-                  ? "Next week"
-                  : view === "auspicious"
-                    ? "Shift window later"
-                    : "Next day"
-            }
-            aria-label={
-              view === "month"
-                ? "Next month"
-                : view === "week"
-                  ? "Next week"
-                  : view === "auspicious"
-                    ? "Shift search window later"
-                    : "Next day"
-            }
+            title={next}
+            aria-label={next}
           >
             ›
           </button>
@@ -864,7 +780,7 @@ export default function PanchangApp() {
           <span>{heading.title}</span>
           <span className="month-sub">{heading.sub}</span>
         </h1>
-        <nav className="seg" role="tablist" aria-label="Calendar views">
+        <nav className="seg" role="tablist" aria-label={t("Calendar views")}>
           {(["month", "week", "day", "auspicious", "horoscope"] as View[]).map((v) => (
             <button
               key={v}
@@ -873,7 +789,7 @@ export default function PanchangApp() {
               tabIndex={view === v ? 0 : -1}
               onClick={() => switchView(v)}
             >
-              {v === "auspicious" ? "Auspicious" : v === "horoscope" ? "Horoscope" : v[0].toUpperCase() + v.slice(1)}
+              {t(viewLabels[v])}
             </button>
           ))}
         </nav>
@@ -881,7 +797,7 @@ export default function PanchangApp() {
 
       {error && (
         <div className="error" role="alert">
-          {error}
+          {t(error)}
         </div>
       )}
 
@@ -921,6 +837,7 @@ export default function PanchangApp() {
         )}
         {view === "auspicious" && (
           <AuspiciousView
+            submittedQuery={muhurtaQuery}
             anchorDate={date}
             observer={observer}
             result={muhurta}
@@ -948,6 +865,7 @@ export default function PanchangApp() {
    Hidden until first effect runs to avoid hydration mismatch.
    ============================================================ */
 function LocalClock({ timezone }: { timezone: string }) {
+  const { t } = useLanguage();
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
     setNow(new Date());
@@ -967,7 +885,7 @@ function LocalClock({ timezone }: { timezone: string }) {
   );
   if (!now) return <span className="local-clock" aria-hidden suppressHydrationWarning>--:--:--</span>;
   return (
-    <span className="local-clock" aria-label={`Current time at observer location in ${timezone}`}>
+    <span className="local-clock" aria-label={`${t("Local time")} · ${timezone}`}>
       {fmt.format(now)}
     </span>
   );
@@ -980,6 +898,7 @@ function LocalClock({ timezone }: { timezone: string }) {
    reflects + toggles it.
    ============================================================ */
 function ThemeToggle() {
+  const { t } = useLanguage();
   const [theme, setTheme] = useState<"light" | "dark" | null>(null);
   useEffect(() => {
     const initial =
@@ -1001,13 +920,14 @@ function ThemeToggle() {
     return <span className="theme-toggle" aria-hidden style={{ visibility: "hidden" }} />;
   }
   const isDark = theme === "dark";
+  const label = t(isDark ? "Switch to light mode" : "Switch to dark mode");
   return (
     <button
       type="button"
       className="theme-toggle"
       onClick={toggle}
-      title={`Switch to ${isDark ? "light" : "dark"} mode`}
-      aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
+      title={label}
+      aria-label={label}
     >
       {isDark ? "☀" : "☾"}
     </button>
@@ -1015,20 +935,21 @@ function ThemeToggle() {
 }
 
 function Legend() {
+  const { t } = useLanguage();
   return (
     <div className="tx-legend" aria-hidden>
       <span className="legend-item">
-        <span className="legend-pill tithi">{TITHI_GLYPH} Tithi</span>
+        <span className="legend-pill tithi">{TITHI_GLYPH} {t("Tithi")}</span>
       </span>
       <span className="legend-item">
-        <span className="legend-pill nakshatra">{NAKSHATRA_GLYPH} Nakshatra</span>
+        <span className="legend-pill nakshatra">{NAKSHATRA_GLYPH} {t("Nakshatra")}</span>
       </span>
       <span className="sep" />
       <span className="legend-item">
-        <span className="marker start" /> starts
+        <span className="marker start" /> {t("starts")}
       </span>
       <span className="legend-item">
-        <span className="marker end" /> ends
+        <span className="marker end" /> {t("ends")}
       </span>
     </div>
   );
@@ -1045,6 +966,12 @@ function MonthGrid({
   todayIso: string;
   busy: boolean;
 }) {
+  const { t, language } = useLanguage();
+  const weekdays = useMemo(() => {
+    const fmt = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
+    // Jan 1, 2024 was a Monday, the first column in every language.
+    return Array.from({ length: 7 }, (_, i) => fmt.format(Date.UTC(2024, 0, 1 + i)));
+  }, [language]);
   /* When the underlying month payload was merged from two months (week-straddle),
      anchor metadata reflects the month containing the *anchor date*. We render
      only the days belonging to that anchor month here. */
@@ -1061,13 +988,13 @@ function MonthGrid({
   );
 
   if (!month) {
-    return <EmptyState text={busy ? "Loading month…" : "Compute the month to fill the calendar."} />;
+    return <EmptyState text={t(busy ? "Loading month…" : "Compute the month to fill the calendar.")} />;
   }
 
   return (
     <section className="calendar" aria-busy={busy}>
       <div className="weekday-row" aria-hidden>
-        {WEEKDAY_HEADERS.map((d) => (
+        {weekdays.map((d) => (
           <span key={d}>{d}</span>
         ))}
       </div>
@@ -1110,9 +1037,10 @@ function DayCell({
   isAnchor: boolean;
   isToday: boolean;
 }) {
+  const { t, term, language } = useLanguage();
   const dt = new Date(`${day.date}T00:00:00`);
   const cellNumber = dt.getDate();
-  const weekday = dt.toLocaleString(undefined, { weekday: "short" });
+  const weekday = dt.toLocaleString(language, { weekday: "short" });
   const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
   const events = transitionEventsForDate(day);
   const visible = events.slice(0, MAX_TX_PER_CELL);
@@ -1136,15 +1064,15 @@ function DayCell({
       <div className="lead-stack">
         <p className="lead tithi">
           <span className="glyph" aria-hidden>{tithiGlyph(day.tithi_leader)}</span>
-          <span className="name">{day.tithi_leader ?? "—"}</span>
+          <span className="name">{term(day.tithi_leader ?? "—")}</span>
         </p>
         <p className="lead nakshatra">
           <span className="glyph" aria-hidden>{NAKSHATRA_GLYPH}</span>
-          <span className="name">{day.nakshatra_leader ?? "—"}</span>
+          <span className="name">{term(day.nakshatra_leader ?? "—")}</span>
         </p>
       </div>
       <TransitionList events={visible} compact />
-      {overflow > 0 && <p className="overflow">+{overflow} more</p>}
+      {overflow > 0 && <p className="overflow">{t("+{count} more", { count: overflow })}</p>}
     </article>
   );
 }
@@ -1158,8 +1086,9 @@ function WeekStrip({
   todayIso: string;
   busy: boolean;
 }) {
+  const { t } = useLanguage();
   if (days.length === 0) {
-    return <EmptyState text={busy ? "Loading week…" : "Compute the current month to view the week."} />;
+    return <EmptyState text={t(busy ? "Loading week…" : "Compute the current month to view the week.")} />;
   }
   return (
     <section className="week-agenda" aria-busy={busy}>
@@ -1178,6 +1107,7 @@ function WeekStrip({
 }
 
 function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday: boolean }) {
+  const { t, term, language } = useLanguage();
   const dt = new Date(`${day.date}T00:00:00`);
   const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
   const events = transitionEventsForDate(day);
@@ -1189,19 +1119,19 @@ function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday
       aria-label={day.date}
     >
       <header className="week-row-head">
-        <span className="week-row-weekday">{dt.toLocaleString(undefined, { weekday: "short" })}</span>
+        <span className="week-row-weekday">{dt.toLocaleString(language, { weekday: "short" })}</span>
         <span className="week-row-date">{dt.getDate()}</span>
-        <span className="week-row-month">{dt.toLocaleString(undefined, { month: "short" })}</span>
+        <span className="week-row-month">{dt.toLocaleString(language, { month: "short" })}</span>
       </header>
       <div className="week-row-body">
         <div className="week-row-leaders">
           <span className="lead tithi">
             <span className="glyph" aria-hidden>{tithiGlyph(day.tithi_leader)}</span>
-            <span className="name">{day.tithi_leader ?? "—"}</span>
+            <span className="name">{term(day.tithi_leader ?? "—")}</span>
           </span>
           <span className="lead nakshatra">
             <span className="glyph" aria-hidden>{NAKSHATRA_GLYPH}</span>
-            <span className="name">{day.nakshatra_leader ?? "—"}</span>
+            <span className="name">{term(day.nakshatra_leader ?? "—")}</span>
           </span>
         </div>
         {events.length > 0 ? (
@@ -1215,18 +1145,18 @@ function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday
                   {event.kind === "tithi" ? tithiGlyph(event.name) : NAKSHATRA_GLYPH}
                 </span>
                 <span className="name">
-                  {event.name}
+                  {term(event.name)}
                   {event.pada ? <span className="pada">·{event.pada}</span> : null}
                 </span>
                 <span className={`time ${event.action === "starts" ? "start" : "end"}`}>
-                  <span className="marker" aria-label={event.action} role="img" />
+                  <span className="marker" aria-label={t(event.action)} role="img" />
                   {timeOnly(event.timeLocal)}
                 </span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="no-tx">No transitions on this day.</p>
+          <p className="no-tx">{t("No transitions on this day.")}</p>
         )}
       </div>
     </article>
@@ -1234,8 +1164,9 @@ function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday
 }
 
 function TransitionList({ events, compact = false }: { events: TransitionEvent[]; compact?: boolean }) {
+  const { t, term } = useLanguage();
   if (events.length === 0) {
-    return <p className="no-tx">No transitions on this day.</p>;
+    return <p className="no-tx">{t("No transitions on this day.")}</p>;
   }
   return (
     <ul className={`tx-list${compact ? " compact" : ""}`}>
@@ -1248,11 +1179,11 @@ function TransitionList({ events, compact = false }: { events: TransitionEvent[]
             {event.kind === "tithi" ? tithiGlyph(event.name) : NAKSHATRA_GLYPH}
           </span>
           <span className="name">
-            {event.name}
+            {term(event.name)}
             {event.pada ? <span className="pada">·{event.pada}</span> : null}
           </span>
           <span className={`time ${event.action === "starts" ? "start" : "end"}`}>
-            <span className="marker" aria-label={event.action} role="img" />
+            <span className="marker" aria-label={t(event.action)} role="img" />
             {timeOnly(event.timeLocal)}
           </span>
         </li>
@@ -1325,6 +1256,7 @@ function DailyView({
   onCompute: () => void;
   busy: boolean;
 }) {
+  const { t, term, language } = useLanguage();
   if (!panchangDay || !snapshot) {
     return (
       <section className="daily">
@@ -1340,7 +1272,7 @@ function DailyView({
           onCompute={onCompute}
           busy={busy}
         />
-        <EmptyState text={busy ? "Loading day…" : "Pick a day to see full Panchang details."} />
+        <EmptyState text={t(busy ? "Loading day…" : "Pick a day to see full Panchang details.")} />
       </section>
     );
   }
@@ -1375,49 +1307,50 @@ function DailyView({
       />
       {dayDetailNotice ? (
         <aside className="day-detail-notice" role="status">
-          <strong className="day-detail-notice-title">{dayDetailNotice.title}</strong>
-          <p className="day-detail-notice-body">{dayDetailNotice.body}</p>
+          <strong className="day-detail-notice-title">{t(dayDetailNotice.title)}</strong>
+          <p className="day-detail-notice-body">{t(dayDetailNotice.body)}</p>
         </aside>
       ) : null}
       <div className="daily-grid">
         <article className="daily-card panchang-card daily-card--full">
-          <h2>Panchang</h2>
+          <h2>{t("Panchang")}</h2>
           <div className="anga-grid">
             <div className="anga-tile">
-              <span className="anga-label">Tithi</span>
-              <span className="anga-name">{snapshot.angas.tithi_name}</span>
+              <span className="anga-label">{t("Tithi")}</span>
+              <span className="anga-name">{term(snapshot.angas.tithi_name)}</span>
               <span className="anga-meta">
-                {snapshot.angas.paksha} · {snapshot.angas.paksha_day}
+                {translatePaksha(language, snapshot.angas.paksha)} · {snapshot.angas.paksha_day}
               </span>
             </div>
             <div className="anga-tile">
-              <span className="anga-label">Nakshatra</span>
-              <span className="anga-name">{snapshot.angas.nakshatra_name}</span>
+              <span className="anga-label">{t("Nakshatra")}</span>
+              <span className="anga-name">{term(snapshot.angas.nakshatra_name)}</span>
               <span className="anga-meta">
-                {snapshot.angas.nakshatra_name_tamil} · pada {snapshot.angas.nakshatra_pada}
+                {language === "en" && `${snapshot.angas.nakshatra_name_tamil} · `}
+                {t("pada")} {snapshot.angas.nakshatra_pada}
               </span>
             </div>
             <div className="anga-tile">
-              <span className="anga-label">Yoga</span>
-              <span className="anga-name">{snapshot.angas.yoga_name}</span>
+              <span className="anga-label">{t("Yoga")}</span>
+              <span className="anga-name">{term(snapshot.angas.yoga_name)}</span>
             </div>
             <div className="anga-tile">
-              <span className="anga-label">Karana</span>
-              <span className="anga-name">{snapshot.angas.karana_name}</span>
+              <span className="anga-label">{t("Karana")}</span>
+              <span className="anga-name">{term(snapshot.angas.karana_name)}</span>
               {karanaRange ? <span className="anga-meta">{karanaRange}</span> : null}
             </div>
             <div className="anga-tile">
-              <span className="anga-label">Rashi</span>
-              <span className="anga-name">Sun · {snapshot.angas.sun_rashi_name}</span>
-              <span className="anga-name">Moon · {snapshot.angas.moon_rashi_name}</span>
+              <span className="anga-label">{t("Rashi")}</span>
+              <span className="anga-name">{term("Sun")} · {term(snapshot.angas.sun_rashi_name)}</span>
+              <span className="anga-name">{term("Moon")} · {term(snapshot.angas.moon_rashi_name)}</span>
             </div>
             {(sunrise || sunset) && (
               <div className="anga-tile">
-                <span className="anga-label">Sun</span>
-                <span className="anga-name sun-time" title="Sunrise">
+                <span className="anga-label">{term("Sun")}</span>
+                <span className="anga-name sun-time" title={t("Sunrise")}>
                   <span className="sun-glyph" aria-hidden>↑</span> {sunrise ?? "—"}
                 </span>
-                <span className="anga-name sun-time" title="Sunset">
+                <span className="anga-name sun-time" title={t("Sunset")}>
                   <span className="sun-glyph" aria-hidden>↓</span> {sunset ?? "—"}
                 </span>
               </div>
@@ -1425,22 +1358,22 @@ function DailyView({
           </div>
           {snapshot.current_hora ? (
             <footer className="panchang-footer">
-              <span className="anga-label">Hora now</span>
+              <span className="anga-label">{t("Hora now")}</span>
               <span className="footer-value">
-                <strong>{snapshot.current_hora.ruler}</strong>
+                <strong>{term(snapshot.current_hora.ruler)}</strong>
                 <span className="footer-time">
                   {timeOnly(snapshot.current_hora.start_local)} – {timeOnly(snapshot.current_hora.end_local)}
                 </span>
               </span>
             </footer>
           ) : null}
-          <section className="panchang-transitions" aria-label="Tithi and Nakshatra transitions">
+          <section className="panchang-transitions" aria-label={t("Tithi and Nakshatra transitions")}>
             <header className="panchang-section-head">
-              <span className="anga-label">Transitions</span>
-              <span className="panchang-section-sub">Tithi · Nakshatra start / end (local time)</span>
+              <span className="anga-label">{t("Transitions")}</span>
+              <span className="panchang-section-sub">{t("Tithi · Nakshatra start / end (local time)")}</span>
             </header>
             {transitions.length === 0 ? (
-              <p className="muted">No transitions fall within this civil day.</p>
+              <p className="muted">{t("No transitions on this day.")}</p>
             ) : (
               <ol className="timeline">
                 {transitions.map((tx, idx) => (
@@ -1456,9 +1389,9 @@ function DailyView({
                       <span className="glyph" aria-hidden>
                         {tx.kind === "tithi" ? tithiGlyph(tx.name) : NAKSHATRA_GLYPH}
                       </span>{" "}
-                      <b>{tx.name}</b>
-                      <small className="action-badge">{tx.action}</small>
-                      {tx.pada ? <small>pada {tx.pada}</small> : null}
+                      <b>{term(tx.name)}</b>
+                      <small className="action-badge">{t(tx.action)}</small>
+                      {tx.pada ? <small>{t("pada")} {tx.pada}</small> : null}
                     </span>
                   </li>
                 ))}
@@ -1467,45 +1400,45 @@ function DailyView({
           </section>
         </article>
         <article className="daily-card">
-          <h2>Tamil calendar</h2>
+          <h2>{t("Tamil calendar")}</h2>
           {dayDetailDegraded ? (
-            <p className="muted period-intro">Labels below fill in once the full local day run is available.</p>
+            <p className="muted period-intro">{t("Requires the full day calculation.")}</p>
           ) : null}
           <dl className="tamil-dl">
-            <dt>Weekday</dt>
-            <dd>{tamil.weekday_name_tamil}</dd>
-            <dt>Solar month</dt>
+            {language === "en" && <>
+              <dt>{t("Weekday")}</dt>
+              <dd>{tamil.weekday_name_tamil}</dd>
+            </>}
+            <dt>{t("Solar month")}</dt>
+            <dd>{term(tamil.solar_month_name)}</dd>
+            <dt>{t("Tamil year")}</dt>
+            <dd>{term(tamil.tamil_year_name)}</dd>
+            <dt>{t("Ayana · Ritu")}</dt>
             <dd>
-              {tamil.solar_month_name} ({tamil.solar_month_name_tamil})
+              {term(tamil.ayana)} · {term(tamil.ritu)}
             </dd>
-            <dt>Tamil year</dt>
-            <dd>{tamil.tamil_year_name}</dd>
-            <dt>Ayana · Ritu</dt>
+            <dt>{t("Vaara")}</dt>
             <dd>
-              {tamil.ayana} · {tamil.ritu}
-            </dd>
-            <dt>Vaara</dt>
-            <dd>
-              {panchangDay.vaara_civil_local}
+              {term(panchangDay.vaara_civil_local)}
               {panchangDay.vaara_at_sunrise ? (
-                <span className="muted-inline"> · at sunrise: {panchangDay.vaara_at_sunrise}</span>
+                <span className="muted-inline"> · {t("at sunrise")}: {term(panchangDay.vaara_at_sunrise)}</span>
               ) : null}
             </dd>
           </dl>
           {panchangDay.angas_at_sunrise ? (
             <p className="sunrise-angas muted">
-              Angas at sunrise: {panchangDay.angas_at_sunrise.tithi_name}, {panchangDay.angas_at_sunrise.nakshatra_name}{" "}
-              · pada {panchangDay.angas_at_sunrise.nakshatra_pada}
+              {t("Angas at sunrise")}: {term(panchangDay.angas_at_sunrise.tithi_name)}, {term(panchangDay.angas_at_sunrise.nakshatra_name)}{" "}
+              · {t("pada")} {panchangDay.angas_at_sunrise.nakshatra_pada}
             </p>
           ) : null}
         </article>
         <article className="daily-card caution-card">
-          <h2>Day cautions</h2>
-          <p className="muted period-intro">Daytime Rahu Kalam, Yama Gandam, and Gulika Kalam (South Indian division).</p>
+          <h2>{t("Day cautions")}</h2>
+          <p className="muted period-intro">{t("Daytime Rahu Kalam, Yama Gandam, and Gulika Kalam (South Indian division).")}</p>
           <ul className="period-list">
             {panchangDay.inauspicious_periods.map((p) => (
               <li key={p.code} className={`period-row ${p.category}`}>
-                <span className="period-name">{p.name}</span>
+                <span className="period-name">{term(p.name)}</span>
                 <span className="period-range">
                   {timeOnly(p.start_local)} – {timeOnly(p.end_local)}
                 </span>
@@ -1514,18 +1447,18 @@ function DailyView({
           </ul>
           {panchangDay.inauspicious_periods.length === 0 ? (
             <p className="muted">
-              {dayDetailDegraded
-                ? "Included when the full local day calculation runs."
-                : "None — sunrise or sunset could not be resolved for this place and date."}
+              {t(dayDetailDegraded
+                ? "Requires the full day calculation."
+                : "Sunrise or sunset is unavailable for this place and date.")}
             </p>
           ) : null}
         </article>
         <article className="daily-card bless-card">
-          <h2>Auspicious daytime</h2>
+          <h2>{t("Auspicious daytime")}</h2>
           <ul className="period-list">
             {panchangDay.auspicious_periods.map((p) => (
               <li key={p.code} className={`period-row ${p.category}`}>
-                <span className="period-name">{p.name}</span>
+                <span className="period-name">{term(p.name)}</span>
                 <span className="period-range">
                   {timeOnly(p.start_local)} – {timeOnly(p.end_local)}
                 </span>
@@ -1534,14 +1467,14 @@ function DailyView({
           </ul>
           {panchangDay.auspicious_periods.length === 0 ? (
             <p className="muted">
-              {dayDetailDegraded ? "Included when the full local day calculation runs." : "None for this date."}
+              {t(dayDetailDegraded ? "Requires the full day calculation." : "None for this date.")}
             </p>
           ) : null}
         </article>
       </div>
       <div className="hora-grid">
-        <HoraCard title="Day horas" subtitle="sunrise → sunset" rows={dayHoras} />
-        <HoraCard title="Night horas" subtitle="sunset → next sunrise" rows={nightHoras} />
+        <HoraCard title={t("Day horas")} subtitle={t("sunrise → sunset")} rows={dayHoras} />
+        <HoraCard title={t("Night horas")} subtitle={t("sunset → next sunrise")} rows={nightHoras} />
       </div>
     </section>
   );
@@ -1570,38 +1503,39 @@ function DailyNav({
   onCompute: () => void;
   busy: boolean;
 }) {
+  const { t } = useLanguage();
   return (
     <div className="daily-nav">
-      <button type="button" className="nav-btn" onClick={onPrevious} title="Previous day" aria-label="Previous day">
+      <button type="button" className="nav-btn" onClick={onPrevious} title={t("Previous day")} aria-label={t("Previous day")}>
         ‹
       </button>
       <label>
-        Day
+        {t("Day")}
         <input type="date" value={date} onChange={(e) => onDateChange(e.target.value)} />
       </label>
       <label className="snapshot-time">
         <span className="snapshot-time-label">
-          Snapshot time
+          {t("Snapshot time")}
           {live ? (
-            <span className="live-badge" title="Auto-updating with the current time">Live</span>
+            <span className="live-badge" title={t("Auto-updating with the current time")}>{t("Live")}</span>
           ) : (
             <button
               type="button"
               className="now-btn"
               onClick={onSyncNow}
-              title="Snap to the current time and resume live updates"
+              title={t("Snap to the current time and resume live updates")}
             >
-              Now
+              {t("Now")}
             </button>
           )}
         </span>
         <input type="time" step="1" value={time} onChange={(e) => onTimeChange(e.target.value)} />
       </label>
-      <button type="button" className="nav-btn" onClick={onNext} title="Next day" aria-label="Next day">
+      <button type="button" className="nav-btn" onClick={onNext} title={t("Next day")} aria-label={t("Next day")}>
         ›
       </button>
       <button type="button" className="pri" onClick={onCompute} disabled={busy}>
-        {busy ? "…" : "Refresh"}
+        {busy ? "…" : t("Refresh")}
       </button>
     </div>
   );
@@ -1616,6 +1550,7 @@ function HoraCard({
   subtitle: string;
   rows: SnapshotResponse["hora"];
 }) {
+  const { t, term } = useLanguage();
   return (
     <article className="hora-card">
       <h3>
@@ -1627,7 +1562,7 @@ function HoraCard({
           {rows.map((h) => (
             <li key={`${title}-${h.index}`}>
               <span className="idx">{String(h.index + 1).padStart(2, "0")}</span>
-              <span className="ruler">{h.ruler}</span>
+              <span className="ruler">{term(h.ruler)}</span>
               <span className="range">
                 {timeOnly(h.start_local)} – {timeOnly(h.end_local)}
               </span>
@@ -1635,7 +1570,7 @@ function HoraCard({
           ))}
         </ul>
       ) : (
-        <p className="muted">Unavailable for this location/date.</p>
+        <p className="muted">{t("Unavailable for this location/date.")}</p>
       )}
     </article>
   );

@@ -1,14 +1,47 @@
 "use client";
 
 import { useState } from "react";
+import { useLanguage } from "@/app/components/LanguageProvider";
 import type { MuhurtaResponse, Observer } from "@/app/lib/api";
-import { dateOnly, formatDateLong, timeOnly } from "@/app/lib/api";
-import { parseMuhurtaQuery } from "@/app/lib/muhurtaParse";
+import { dateOnly, timeOnly } from "@/app/lib/api";
+import type { Message, Translator } from "@/app/lib/messages";
+import { DEFAULT_MUHURTA_QUERY, parseMuhurtaQuery } from "@/app/lib/muhurtaParse";
 
 export type AuspiciousNotice = {
-  title: string;
-  body: string;
+  title: Message;
+  body: Message;
 };
+
+// The engine returns English text, including comma-separated period names.
+// Keep unknown explanations visible if the service adds a new rule.
+function windowText(text: string, t: Translator, term: (name: string) => string): string {
+  switch (text) {
+    case "Strong candidate":
+    case "Usable candidate":
+    case "Shukla paksha is preferred by this preset":
+    case "Overlaps Abhijit Muhurta":
+    case "Outside sunrise-to-sunset bounds":
+      return t(text);
+  }
+  const [label, name] = text.split(": ");
+  if (name) {
+    switch (label) {
+      case "Favorable nakshatra":
+        return t("Favorable nakshatra: {name}", { name: term(name) });
+      case "Supportive hora":
+        return t("Supportive hora: {name}", { name: term(name) });
+      case "Less preferred hora":
+        return t("Less preferred hora: {name}", { name: term(name) });
+      case "Avoided tithi in Tamil preset":
+        return t("Avoided tithi in Tamil preset: {name}", { name: term(name) });
+    }
+  }
+  if (text.startsWith("Overlaps ")) {
+    const periods = text.slice("Overlaps ".length).split(", ").map(term).join(", ");
+    return t("Overlaps {periods}", { periods });
+  }
+  return text;
+}
 
 export function AuspiciousView({
   anchorDate,
@@ -16,6 +49,7 @@ export function AuspiciousView({
   result,
   busy,
   notice,
+  submittedQuery,
   onSearch,
   onAnchorDateChange
 }: {
@@ -24,47 +58,47 @@ export function AuspiciousView({
   result: MuhurtaResponse | null;
   busy: boolean;
   notice: AuspiciousNotice | null;
+  submittedQuery: string | null;
   onSearch: (query: string) => void;
   onAnchorDateChange: (iso: string) => void;
 }) {
-  const [query, setQuery] = useState(
-    "Find auspicious daytime windows this week for an important event. Prefer at least 45 minutes."
-  );
-  const [lastInterpretation, setLastInterpretation] = useState<string | null>(null);
+  const { language, t, term, formatDateLong } = useLanguage();
+  const [draft, setDraft] = useState<string | null>(null);
+  const searched = submittedQuery ?? t(DEFAULT_MUHURTA_QUERY);
+  const query = draft ?? searched;
+  const summary = anchorDate && (submittedQuery !== null || result)
+    ? parseMuhurtaQuery(searched, anchorDate, t, formatDateLong).interpretation
+    : null;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const parsed = parseMuhurtaQuery(query, anchorDate);
-    setLastInterpretation(parsed.interpretation);
     onSearch(query);
   }
 
   return (
-    <section className="auspicious-view" aria-busy={busy}>
+    <section className="auspicious-view" aria-busy={busy} lang={language}>
       <header className="auspicious-header">
-        <h2 className="auspicious-title">Auspicious times</h2>
+        <h2 className="auspicious-title">{t("Auspicious times")}</h2>
         <p className="auspicious-lede muted">
-          Describe your event in plain English (nakshatra names, wedding, travel, how many days to search).
-          Scoring runs in the Muhurta service; each candidate asks the Panchang calculation core for times and
-          angas — in production that core is reached via the same MCP server agents use, not a third-party API.
+          {t("Enter a date range or number of days and a minimum duration. The same South Indian (Tamil) rules apply to all events. Event and nakshatra names do not filter the results.")}
         </p>
       </header>
 
       <form className="auspicious-form" onSubmit={submit}>
         <label className="auspicious-query-label">
-          <span className="anga-label">Ask</span>
+          <span className="anga-label">{t("Ask")}</span>
           <textarea
             className="auspicious-query"
             rows={4}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder='Example: "Wedding in Rohini or Mrigashira — search next 10 days, need at least 1 hour clear"'
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={t("Example: Next 10 days, at least 1 hour")}
             spellCheck={true}
           />
         </label>
         <div className="auspicious-actions">
           <label className="auspicious-start-date">
-            <span className="anga-label">Start date</span>
+            <span className="anga-label">{t("Start date")}</span>
             <input
               type="date"
               value={anchorDate}
@@ -72,33 +106,33 @@ export function AuspiciousView({
             />
           </label>
           <button type="submit" className="pri auspicious-submit" disabled={busy}>
-            {busy ? "Searching…" : "Find windows"}
+            {busy ? t("Searching…") : t("Find windows")}
           </button>
         </div>
       </form>
 
-      {lastInterpretation ? (
+      {summary ? (
         <aside className="auspicious-interpretation" role="note">
-          <span className="anga-label">How we read that</span>
-          <p>{lastInterpretation}</p>
+          <span className="anga-label">{t("How we read that")}</span>
+          <p>{summary}</p>
         </aside>
       ) : null}
 
       {notice ? (
         <aside className="day-detail-notice" role="alert" aria-live="polite">
-          <span className="day-detail-notice-title">{notice.title}</span>
-          <span className="day-detail-notice-body">{notice.body}</span>
+          <span className="day-detail-notice-title">{t(notice.title)}</span>
+          <span className="day-detail-notice-body">{t(notice.body)}</span>
         </aside>
       ) : null}
 
       <div className="auspicious-meta muted">
         <span>
-          Location: {observer.latitude.toFixed(4)}°, {observer.longitude.toFixed(4)}° · {observer.timezone}
+          {t("Location")}: {observer.latitude.toFixed(4)}°, {observer.longitude.toFixed(4)}° · {observer.timezone}
         </span>
       </div>
 
       {result && result.windows.length === 0 && !notice ? (
-        <p className="auspicious-empty muted">No scored windows in this range — try widening dates or lowering the minimum duration.</p>
+        <p className="auspicious-empty muted">{t("No scored windows in this range — try widening dates or lowering the minimum duration.")}</p>
       ) : null}
 
       {result && result.windows.length > 0 ? (
@@ -108,7 +142,7 @@ export function AuspiciousView({
               <h3 className="auspicious-window-group-head">
                 <span className="auspicious-window-date">{formatDateLong(group.date)}</span>
                 <span className="auspicious-window-count">
-                  {group.windows.length} window{group.windows.length === 1 ? "" : "s"}
+                  {group.windows.length === 1 ? t("1 window") : t("{count} windows", { count: group.windows.length })}
                 </span>
               </h3>
               <ul className="auspicious-windows">
@@ -118,27 +152,27 @@ export function AuspiciousView({
                     className="auspicious-window-card"
                   >
                     <div className="auspicious-window-head">
-                      <span className="auspicious-window-label">{w.label}</span>
-                      <span className="auspicious-window-score">score {w.score}</span>
+                      <span className="auspicious-window-label">{windowText(w.label, t, term)}</span>
+                      <span className="auspicious-window-score">{t("score {score}", { score: w.score })}</span>
                     </div>
                     <div className="auspicious-window-time">
                       <span className="auspicious-window-date-inline">{formatDateLong(dateOnly(w.start_local))}</span>
                       <span className="auspicious-window-time-range">
                         {timeOnly(w.start_local)} – {timeOnly(w.end_local)}
                       </span>
-                      <span className="auspicious-window-duration">· {w.duration_minutes} min</span>
+                      <span className="auspicious-window-duration">· {t("{minutes} min", { minutes: w.duration_minutes })}</span>
                     </div>
                     {w.reasons.length > 0 ? (
                       <ul className="auspicious-reasons">
                         {w.reasons.map((r) => (
-                          <li key={r}>{r}</li>
+                          <li key={r}>{windowText(r, t, term)}</li>
                         ))}
                       </ul>
                     ) : null}
                     {w.exclusions.length > 0 ? (
                       <ul className="auspicious-exclusions">
                         {w.exclusions.map((x) => (
-                          <li key={x}>{x}</li>
+                          <li key={x}>{windowText(x, t, term)}</li>
                         ))}
                       </ul>
                     ) : null}
@@ -151,7 +185,7 @@ export function AuspiciousView({
       ) : null}
 
       {!result && !busy ? (
-        <p className="muted auspicious-hint">Submit the form to search from your start date.</p>
+        <p className="muted auspicious-hint">{t("Submit the form to search from your start date.")}</p>
       ) : null}
     </section>
   );

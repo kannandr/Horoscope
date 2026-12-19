@@ -37,6 +37,8 @@ jobs:
           node-version: 25
       - run: npm ci
         working-directory: web
+      - run: npm test
+        working-directory: web
       - run: npm run build
         working-directory: web
 

@@ -1,8 +1,11 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
-import type { HoroscopeBody, HoroscopeResponse, HoroscopeVargaChart, HoroscopeVargaPlacement, Observer } from "@/app/lib/api";
-import { formatDateLong, timeOnly } from "@/app/lib/api";
+import { useLanguage } from "@/app/components/LanguageProvider";
+import type { HoroscopeResponse, HoroscopeVargaChart, Observer } from "@/app/lib/api";
+import { timeOnly } from "@/app/lib/api";
+import type { Translator } from "@/app/lib/messages";
+import { translatePaksha } from "@/app/lib/terms";
 
 type GeocodeResponse = {
   hits: Array<{ label: string; latitude: number; longitude: number; timezone?: string | null }>;
@@ -16,10 +19,13 @@ type BirthPlace = {
   longitude: number;
 };
 
-type HoroscopeNotice = {
-  title: string;
-  body: string;
+type HoroscopeFailure = {
+  raw: string;
+  geocoding: boolean;
 };
+
+const LOCATION_REQUIRED = "Enter a birth location.";
+const NO_MATCH = "No address match found. Try a simpler place name.";
 
 const GRAHA_ORDER = [
   "sun",
@@ -60,7 +66,7 @@ const CHART_SIGNS = [
   { rashi: 6, name: "Kanya", tamil: "Kanni", row: 4, col: 4 }
 ] as const;
 
-const CHART_LABELS: Record<string, string> = {
+const CHART_LABELS = {
   lagna: "La",
   sun: "Su",
   moon: "Mo",
@@ -71,7 +77,7 @@ const CHART_LABELS: Record<string, string> = {
   saturn: "Sa",
   rahu: "Ra",
   ketu: "Ke"
-};
+} as const;
 
 async function postJson<T>(url: string, payload: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -98,27 +104,48 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
-function noticeFromError(e: unknown): HoroscopeNotice {
-  const raw = e instanceof Error ? e.message : "Horoscope calculation failed";
+function noticeFromError({ raw, geocoding }: HoroscopeFailure, t: Translator, english: boolean) {
   const m = raw.match(/^(\d{3}):/);
   const status = m ? Number(m[1]) : null;
+  const checkBirth = t("Birth details need a check");
+  const failed = t("Horoscope calculation failed");
+  if (raw === LOCATION_REQUIRED || raw === NO_MATCH) {
+    return { title: checkBirth, body: t(raw) };
+  }
+  if (geocoding && !english) {
+    return { title: failed, body: t("Could not look up the birth location. Please try again.") };
+  }
   if (status === 503) {
     return {
-      title: "Horoscope MCP is unreachable",
-      body:
+      title: t("Horoscope MCP is unreachable"),
+      body: t(
         "The web app could not reach horoscope-mcp. Locally, start it with scripts/restart-api.sh horoscope-mcp. In Azure, ensure HOROSCOPE_MCP_BASE_URL and MCP_SHARED_SECRET are set on the web container."
+      )
     };
   }
   if (status === 401) {
     return {
-      title: "Horoscope MCP needs credentials",
-      body: "Set MCP_SHARED_SECRET on the Next.js server so it can pass the same Bearer token as horoscope-mcp."
+      title: t("Horoscope MCP needs credentials"),
+      body: t("Set MCP_SHARED_SECRET on the Next.js server so it can pass the same Bearer token as horoscope-mcp.")
     };
   }
-  if (status === 400) {
-    return { title: "Birth details need a check", body: raw.replace(/^400:\s*/, "") };
+  if (english) {
+    return status === 400 ? { title: checkBirth, body: raw.replace(/^400:\s*/, "") } : { title: failed, body: raw };
   }
-  return { title: "Horoscope calculation failed", body: raw };
+  // MCP tool validation failures can also arrive as a 502.
+  if (/invalid timezone|invalid observer coordinates/.test(raw)) {
+    return { title: checkBirth, body: t("Check the birth location and time zone.") };
+  }
+  if (raw.includes("horizon_end_jd_ut")) {
+    return { title: checkBirth, body: t("The dasha horizon must extend to the birth date or later.") };
+  }
+  if (raw.includes("dasha_horizon_years")) {
+    return { title: checkBirth, body: t("Enter a whole number from 0 to 80.") };
+  }
+  if (status === 400 || /invalid (local datetime|date)/.test(raw)) {
+    return { title: checkBirth, body: t("Check the birth date, time and location.") };
+  }
+  return { title: failed, body: t("Please try calculating the horoscope again later.") };
 }
 
 function normalizeTime(value: string): string {
@@ -131,33 +158,24 @@ function formatDeg(value: number): string {
   return `${value.toFixed(2)}°`;
 }
 
-function bodyLine(body: HoroscopeBody): string {
-  return `${body.rashi_name} · ${body.nakshatra_name} ${body.nakshatra_pada}`;
-}
-
 type ChartPlacement = {
-  key: string;
-  label: string;
+  key: keyof typeof CHART_LABELS;
   rashi_index: number;
-  detail?: string;
+  pada?: number;
+  retrograde?: boolean;
+  navamsaPart?: number;
 };
 
 function d1Placements(chart: HoroscopeResponse): ChartPlacement[] {
   return [
     {
       key: "lagna",
-      label: "Lagna",
       rashi_index: chart.lagna.rashi_index,
-      detail: chart.lagna.nakshatra_pada ? `p${chart.lagna.nakshatra_pada}` : undefined
+      pada: chart.lagna.nakshatra_pada
     },
     ...GRAHA_ORDER.map((key) => {
       const body = chart.grahas[key];
-      return {
-        key,
-        label: GRAHA_LABELS[key],
-        rashi_index: body.rashi_index,
-        detail: body.retrograde ? "R" : undefined
-      };
+      return { key, rashi_index: body.rashi_index, retrograde: body.retrograde };
     })
   ];
 }
@@ -166,20 +184,42 @@ function d9Placements(navamsa: HoroscopeVargaChart): ChartPlacement[] {
   return [
     {
       key: "lagna",
-      label: "Lagna",
       rashi_index: navamsa.lagna.rashi_index,
-      detail: `n${navamsa.lagna.navamsa_part}`
+      navamsaPart: navamsa.lagna.navamsa_part
     },
     ...GRAHA_ORDER.map((key) => {
-      const body: HoroscopeVargaPlacement = navamsa.grahas[key];
-      return {
-        key,
-        label: body.label,
-        rashi_index: body.rashi_index,
-        detail: `n${body.navamsa_part}`
-      };
+      const body = navamsa.grahas[key];
+      return { key, rashi_index: body.rashi_index, navamsaPart: body.navamsa_part };
     })
   ];
+}
+
+function ChartChip({ item }: { item: ChartPlacement }) {
+  const { t, term } = useLanguage();
+  const name = term(item.key === "lagna" ? "Lagna" : GRAHA_LABELS[item.key]);
+  let detail;
+  let description;
+  if (item.pada) {
+    detail = t("p{number}", { number: item.pada });
+    description = `${t("pada")} ${item.pada}`;
+  } else if (item.navamsaPart) {
+    detail = t("n{number}", { number: item.navamsaPart });
+    description = t("Navamsa part {number}", { number: item.navamsaPart });
+  } else if (item.retrograde) {
+    detail = t("R");
+    description = t("Retrograde");
+  }
+  return (
+    <span
+      className={item.key === "lagna" ? "lagna-chip" : undefined}
+      role="img"
+      aria-label={description ? `${name} · ${description}` : name}
+      title={name}
+    >
+      {t(CHART_LABELS[item.key])}
+      {detail ? <small>{detail}</small> : null}
+    </span>
+  );
 }
 
 function SouthIndianChart({
@@ -191,6 +231,7 @@ function SouthIndianChart({
   subtitle: string;
   placements: ChartPlacement[];
 }) {
+  const { language, t, term } = useLanguage();
   const byRashi = new Map<number, ChartPlacement[]>();
   for (const item of placements) {
     const list = byRashi.get(item.rashi_index) ?? [];
@@ -204,28 +245,26 @@ function SouthIndianChart({
         <h2>{title}</h2>
         <span>{subtitle}</span>
       </div>
-      <div className="south-chart" aria-label={`${title} South Indian chart`}>
+      <div className="south-chart" role="group" aria-label={t("{title} South Indian chart", { title })}>
         <div className="south-chart-center">
           <strong>{title}</strong>
-          <span>South Indian</span>
+          <span>{t("South Indian")}</span>
         </div>
         {CHART_SIGNS.map((sign) => {
           const signPlacements = byRashi.get(sign.rashi) ?? [];
+          const signName = term(sign.name);
           return (
             <section
               key={sign.rashi}
               className="south-chart-cell"
               style={{ gridRow: sign.row, gridColumn: sign.col }}
-              aria-label={`${sign.name} ${sign.tamil}`}
+              aria-label={language === "en" ? `${signName} ${sign.tamil}` : signName}
             >
-              <span className="south-chart-sign">{sign.name}</span>
-              <span className="south-chart-tamil">{sign.tamil}</span>
+              <span className="south-chart-sign">{signName}</span>
+              {language === "en" ? <span className="south-chart-tamil">{sign.tamil}</span> : null}
               <div className="south-chart-bodies">
                 {signPlacements.map((item) => (
-                  <span key={item.key} className={item.key === "lagna" ? "lagna-chip" : undefined} title={item.label}>
-                    {CHART_LABELS[item.key] ?? item.label.slice(0, 2)}
-                    {item.detail ? <small>{item.detail}</small> : null}
-                  </span>
+                  <ChartChip key={item.key} item={item} />
                 ))}
               </div>
             </section>
@@ -260,6 +299,8 @@ export function HoroscopeView({
   placeLabel: string;
   placeSearch: string;
 }) {
+  const { language, t, term, formatDateLong } = useLanguage();
+  const english = language === "en";
   const [birthDate, setBirthDate] = useState("1990-01-01");
   const [birthTime, setBirthTime] = useState("06:00:00");
   const [place, setPlace] = useState<BirthPlace>({
@@ -272,19 +313,27 @@ export function HoroscopeView({
   const [dirtyPlace, setDirtyPlace] = useState(false);
   const [dashaHorizonYears, setDashaHorizonYears] = useState(20);
   const [chart, setChart] = useState<HoroscopeResponse | null>(null);
-  const [notice, setNotice] = useState<HoroscopeNotice | null>(null);
+  const [failure, setFailure] = useState<HoroscopeFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const notice = failure ? noticeFromError(failure, t, english) : null;
   const activeDasha = useMemo(() => (chart ? activeMahadasha(chart) : null), [chart]);
   const activeBhukti = useMemo(() => (chart ? activeAntardasha(chart) : null), [chart]);
+
+  function validationProps(message: string) {
+    return {
+      onInvalid: (e: FormEvent<HTMLInputElement>) => e.currentTarget.setCustomValidity(english ? "" : message),
+      onInput: (e: FormEvent<HTMLInputElement>) => e.currentTarget.setCustomValidity("")
+    };
+  }
 
   async function resolvePlace(): Promise<BirthPlace> {
     if (!dirtyPlace) return place;
     const query = place.query.trim();
-    if (!query) throw new Error("400: Enter a birth location.");
+    if (!query) throw new Error(LOCATION_REQUIRED);
     const result = await postJson<GeocodeResponse>("/api/location/geocode", { query });
     const hit = result.hits[0];
-    if (!hit) throw new Error("400: No address match found. Try a simpler place name.");
+    if (!hit) throw new Error(NO_MATCH);
     const next = {
       label: hit.label,
       query,
@@ -300,9 +349,11 @@ export function HoroscopeView({
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setNotice(null);
+    setFailure(null);
+    let geocoding = dirtyPlace;
     try {
       const birthPlace = await resolvePlace();
+      geocoding = false;
       const data = await postJson<HoroscopeResponse>("/api/horoscope/basic", {
         birth_local: `${birthDate}T${normalizeTime(birthTime)}`,
         timezone: birthPlace.timezone,
@@ -315,53 +366,61 @@ export function HoroscopeView({
       setChart(data);
     } catch (err) {
       setChart(null);
-      setNotice(noticeFromError(err));
+      setFailure({ raw: err instanceof Error ? err.message : "Horoscope calculation failed", geocoding });
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="horoscope-view" aria-busy={busy}>
+    <section className="horoscope-view" lang={language} aria-label={t("Horoscope")} aria-busy={busy}>
       <form className="horoscope-form" onSubmit={submit}>
         <label>
-          <span className="anga-label">Birth date</span>
-          <input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} required />
+          <span className="anga-label">{t("Birth date")}</span>
+          <input
+            type="date"
+            value={birthDate}
+            onChange={(e) => setBirthDate(e.target.value)}
+            {...validationProps(t("Enter a valid birth date."))}
+            required
+          />
         </label>
         <label>
-          <span className="anga-label">Birth time</span>
+          <span className="anga-label">{t("Birth time")}</span>
           <input
             type="time"
             step="1"
             value={birthTime}
             onChange={(e) => setBirthTime(normalizeTime(e.target.value))}
+            {...validationProps(t("Enter a valid birth time."))}
             required
           />
         </label>
         <label className="horoscope-place-field">
-          <span className="anga-label">Birth location</span>
+          <span className="anga-label">{t("Birth location")}</span>
           <input
             value={place.query}
             onChange={(e) => {
               setPlace({ ...place, query: e.target.value });
               setDirtyPlace(true);
             }}
-            placeholder="City, temple, hospital, or address"
+            placeholder={t("City, temple, hospital, or address")}
             autoComplete="off"
           />
         </label>
         <label>
-          <span className="anga-label">Dasha horizon</span>
+          <span className="anga-label">{t("Dasha horizon")}</span>
           <input
             type="number"
             min={0}
             max={80}
             value={dashaHorizonYears}
             onChange={(e) => setDashaHorizonYears(Number(e.target.value))}
+            {...validationProps(t("Enter a whole number from 0 to 80."))}
           />
         </label>
         <button type="submit" className="pri horoscope-submit" disabled={busy}>
-          {busy ? "Calculating..." : "Calculate"}
+          {busy ? t("Calculating...") : t("Calculate")}
         </button>
       </form>
 
@@ -384,51 +443,51 @@ export function HoroscopeView({
           <span className="glyph" aria-hidden>
             ✧
           </span>
-          <p>Enter birth details to calculate the basic South Indian natal chart.</p>
+          <p>{t("Enter birth details to calculate the basic South Indian natal chart.")}</p>
         </section>
       ) : null}
 
       {chart ? (
         <div className="horoscope-results">
           <article className="daily-card horoscope-summary">
-            <h2>Birth chart</h2>
+            <h2>{t("Birth chart")}</h2>
             <div className="anga-grid horoscope-summary-grid">
               <div className="anga-tile">
-                <span className="anga-label">Lagna</span>
-                <span className="anga-name">{chart.lagna.rashi_name}</span>
+                <span className="anga-label">{term("Lagna")}</span>
+                <span className="anga-name">{term(chart.lagna.rashi_name)}</span>
                 <span className="anga-meta">
-                  {chart.lagna.nakshatra_name} · pada {chart.lagna.nakshatra_pada}
+                  {term(chart.lagna.nakshatra_name)} · {t("pada")} {chart.lagna.nakshatra_pada}
                 </span>
               </div>
               <div className="anga-tile">
-                <span className="anga-label">Moon</span>
-                <span className="anga-name">{chart.grahas.moon.rashi_name}</span>
+                <span className="anga-label">{term("Moon")}</span>
+                <span className="anga-name">{term(chart.grahas.moon.rashi_name)}</span>
                 <span className="anga-meta">
-                  {chart.grahas.moon.nakshatra_name} · pada {chart.grahas.moon.nakshatra_pada}
+                  {term(chart.grahas.moon.nakshatra_name)} · {t("pada")} {chart.grahas.moon.nakshatra_pada}
                 </span>
               </div>
               <div className="anga-tile">
-                <span className="anga-label">Sun</span>
-                <span className="anga-name">{chart.grahas.sun.rashi_name}</span>
+                <span className="anga-label">{term("Sun")}</span>
+                <span className="anga-name">{term(chart.grahas.sun.rashi_name)}</span>
                 <span className="anga-meta">{formatDeg(chart.grahas.sun.sidereal_longitude_deg)}</span>
               </div>
               <div className="anga-tile">
-                <span className="anga-label">Tithi</span>
-                <span className="anga-name">{chart.panchang_at_birth.tithi_name}</span>
-                <span className="anga-meta">{chart.panchang_at_birth.paksha}</span>
+                <span className="anga-label">{t("Tithi")}</span>
+                <span className="anga-name">{term(chart.panchang_at_birth.tithi_name)}</span>
+                <span className="anga-meta">{translatePaksha(language, chart.panchang_at_birth.paksha)}</span>
               </div>
               <div className="anga-tile">
-                <span className="anga-label">Current dasha</span>
-                <span className="anga-name">{activeDasha?.lord_display_en ?? "—"}</span>
+                <span className="anga-label">{t("Current dasha")}</span>
+                <span className="anga-name">{activeDasha ? term(activeDasha.lord_display_en) : "—"}</span>
                 <span className="anga-meta">
-                  {activeBhukti ? `${activeBhukti.lord_display_en} bhukti` : "Bhukti unavailable"}
+                  {activeBhukti ? t("{lord} bhukti", { lord: term(activeBhukti.lord_display_en) }) : t("Bhukti unavailable")}
                 </span>
               </div>
               <div className="anga-tile">
-                <span className="anga-label">Frame</span>
-                <span className="anga-name">{chart.frame.ayanamsha}</span>
+                <span className="anga-label">{t("Frame")}</span>
+                <span className="anga-name">{term(chart.frame.ayanamsha)}</span>
                 <span className="anga-meta">
-                  {formatDeg(chart.frame.ayanamsha_deg)} · {chart.frame.engine}
+                  {formatDeg(chart.frame.ayanamsha_deg)} · {term(chart.frame.engine)}
                 </span>
               </div>
             </div>
@@ -436,37 +495,41 @@ export function HoroscopeView({
 
           <div className="horoscope-chart-grid">
             <SouthIndianChart
-              title="Rasi / D1"
-              subtitle="Sidereal natal chart"
+              title={t("Rasi / D1")}
+              subtitle={t("Sidereal natal chart")}
               placements={d1Placements(chart)}
             />
             {chart.extensions?.navamsa_d9 ? (
               <SouthIndianChart
-                title="Navamsam / D9"
-                subtitle="Navamsa from MCP"
+                title={t("Navamsam / D9")}
+                subtitle={t("Navamsa from MCP")}
                 placements={d9Placements(chart.extensions.navamsa_d9)}
               />
             ) : (
               <article className="daily-card horoscope-chart-card horoscope-chart-missing">
-                <h2>Navamsam / D9</h2>
-                <p>D9 is not present in this MCP response. Deploy the latest horoscope MCP build.</p>
+                <h2>{t("Navamsam / D9")}</h2>
+                <p>{t("D9 is not present in this MCP response. Deploy the latest horoscope MCP build.")}</p>
               </article>
             )}
           </div>
 
           <div className="horoscope-grid">
             <article className="daily-card">
-              <h2>Navagraha</h2>
+              <h2>{t("Navagraha")}</h2>
               <ul className="graha-list">
                 {GRAHA_ORDER.map((key) => {
                   const body = chart.grahas[key];
                   return (
                     <li key={key}>
                       <span className="graha-name">
-                        {GRAHA_LABELS[key]}
-                        {body.retrograde ? <small>R</small> : null}
+                        {term(GRAHA_LABELS[key])}
+                        {body.retrograde ? (
+                          <small role="img" aria-label={t("Retrograde")} title={t("Retrograde")}>{t("R")}</small>
+                        ) : null}
                       </span>
-                      <span className="graha-rashi">{bodyLine(body)}</span>
+                      <span className="graha-rashi">
+                        {term(body.rashi_name)} · {term(body.nakshatra_name)} {body.nakshatra_pada}
+                      </span>
                       <span className="graha-degree">{formatDeg(body.sidereal_longitude_deg)}</span>
                     </li>
                   );
@@ -475,38 +538,42 @@ export function HoroscopeView({
             </article>
 
             <article className="daily-card">
-              <h2>Panchang at birth</h2>
+              <h2>{t("Panchang at birth")}</h2>
               <dl className="tamil-dl">
-                <dt>Vaara</dt>
-                <dd>{chart.panchang_at_birth.vaara}</dd>
-                <dt>Tithi</dt>
-                <dd>{chart.panchang_at_birth.tithi_name}</dd>
-                <dt>Yoga</dt>
-                <dd>{chart.panchang_at_birth.yoga_name}</dd>
-                <dt>Karana</dt>
-                <dd>{chart.panchang_at_birth.karana_name}</dd>
-                <dt>Tamil month</dt>
+                <dt>{t("Vaara")}</dt>
+                <dd>{term(chart.panchang_at_birth.vaara)}</dd>
+                <dt>{t("Tithi")}</dt>
+                <dd>{term(chart.panchang_at_birth.tithi_name)}</dd>
+                <dt>{t("Yoga")}</dt>
+                <dd>{term(chart.panchang_at_birth.yoga_name)}</dd>
+                <dt>{t("Karana")}</dt>
+                <dd>{term(chart.panchang_at_birth.karana_name)}</dd>
+                <dt>{t("Tamil month")}</dt>
                 <dd>
-                  {chart.tamil_calendar_hint.solar_month_name} (
-                  {chart.tamil_calendar_hint.solar_month_name_tamil})
+                  {term(chart.tamil_calendar_hint.solar_month_name)}
+                  {english ? ` (${chart.tamil_calendar_hint.solar_month_name_tamil})` : null}
                 </dd>
-                <dt>Tamil year</dt>
-                <dd>{chart.tamil_calendar_hint.tamil_year_name}</dd>
+                <dt>{t("Tamil year")}</dt>
+                <dd>{term(chart.tamil_calendar_hint.tamil_year_name)}</dd>
               </dl>
             </article>
           </div>
 
           <article className="daily-card horoscope-dasha-card">
-            <h2>Vimshottari dasha</h2>
+            <h2>{t("Vimshottari dasha")}</h2>
             <div className="horoscope-dasha-head">
               <span>
-                Moon starts in {chart.dasha_bhukti.moon_at_birth.nakshatra_name};{" "}
-                {Math.round(chart.dasha_bhukti.moon_at_birth.balance_of_starting_mahadasha_at_birth_days)} days
-                balance of {chart.dasha_bhukti.moon_at_birth.starting_mahadasha_lord}.
+                {t("Moon starts in {nakshatra}; {days} days balance of {lord}.", {
+                  nakshatra: term(chart.dasha_bhukti.moon_at_birth.nakshatra_name),
+                  days: Math.round(chart.dasha_bhukti.moon_at_birth.balance_of_starting_mahadasha_at_birth_days),
+                  lord: term(chart.dasha_bhukti.moon_at_birth.starting_mahadasha_lord)
+                })}
               </span>
               <span>
-                As of {formatDateLong(datePart(chart.dasha_bhukti.window.as_of_local))} · through{" "}
-                {formatDateLong(datePart(chart.dasha_bhukti.window.horizon_end_local))}
+                {t("As of {date} · through {end}", {
+                  date: formatDateLong(datePart(chart.dasha_bhukti.window.as_of_local)),
+                  end: formatDateLong(datePart(chart.dasha_bhukti.window.horizon_end_local))
+                })}
               </span>
             </div>
             <ol className="dasha-list">
@@ -517,8 +584,8 @@ export function HoroscopeView({
                 >
                   <div className="dasha-row-head">
                     <span className="dasha-lord">
-                      {dasha.lord_display_en}
-                      <small>{dasha.lord_display_ta}</small>
+                      {term(dasha.lord_display_en)}
+                      {english ? <small>{dasha.lord_display_ta}</small> : null}
                     </span>
                     <span className="dasha-range">
                       {formatDateLong(datePart(dasha.start_local))} – {formatDateLong(datePart(dasha.end_local))}
@@ -526,9 +593,11 @@ export function HoroscopeView({
                   </div>
                   {dasha === activeDasha && activeBhukti ? (
                     <p className="dasha-bhukti">
-                      Current bhukti: {activeBhukti.lord_display_en} · {timeOnly(activeBhukti.start_local)}{" "}
-                      {formatDateLong(datePart(activeBhukti.start_local))} –{" "}
-                      {timeOnly(activeBhukti.end_local)} {formatDateLong(datePart(activeBhukti.end_local))}
+                      {t("Current bhukti: {lord} · {start} – {end}", {
+                        lord: term(activeBhukti.lord_display_en),
+                        start: `${timeOnly(activeBhukti.start_local)} ${formatDateLong(datePart(activeBhukti.start_local))}`,
+                        end: `${timeOnly(activeBhukti.end_local)} ${formatDateLong(datePart(activeBhukti.end_local))}`
+                      })}
                     </p>
                   ) : null}
                 </li>

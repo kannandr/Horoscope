@@ -1,6 +1,7 @@
-/** Lightweight NL → structured search for Tamil/South Indian auspicious windows.
- * Maps informal phrases to API fields; the Rust engine still runs one preset
- * (`south_indian_tamil_general`) — we document that in `interpretation`. */
+import { translator, type Translator } from "./messages";
+
+export const DEFAULT_MUHURTA_QUERY =
+  "Find auspicious daytime windows this week for an important event. Prefer at least 45 minutes.";
 
 function addDaysIso(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -12,37 +13,54 @@ function addDaysIso(iso: string, days: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
-/** Common nakshatra spellings for detecting user mentions (substring match). */
-const NAKSHATRA_HINTS = [
-  "Ashwini",
-  "Bharani",
-  "Krittika",
-  "Rohini",
-  "Mrigashira",
-  "Mrigasira",
-  "Ardra",
-  "Punarvasu",
-  "Pushya",
-  "Ashlesha",
-  "Magha",
-  "Purva Phalguni",
-  "Uttara Phalguni",
-  "Hasta",
-  "Chitra",
-  "Swati",
-  "Vishakha",
-  "Anuradha",
-  "Jyeshtha",
-  "Mula",
-  "Purva Ashadha",
-  "Uttara Ashadha",
-  "Shravana",
-  "Dhanishta",
-  "Shatabhisha",
-  "Purva Bhadrapada",
-  "Uttara Bhadrapada",
-  "Revati"
-];
+// Parse all five languages regardless of the display language: a saved query
+// can be resubmitted after a switch, or mix scripts and Western digits.
+function normalizeQuery(text: string): string {
+  return text.normalize("NFC").toLowerCase().replace(/[௦-௯౦-౯൦-൯०-९]/g, (digit) => {
+    // Each of these decimal digit blocks starts at hex …6.
+    return String((digit.charCodeAt(0) & 0xf) - 6);
+  });
+}
+
+// Common small counts and durations, in addition to numeric input.
+const numberWords = {
+  0.5: "half an|half|அரை|అర|അര|आधा|आधे",
+  1: "one|a|an|ஒரு|ஒன்று|ఒక|ఒక్క|ఒకటి|ഒരു|ഒന്ന്|एक",
+  1.5: "one and a half|ஒன்றரை|ഒന്നര|डेढ़|डेढ",
+  2: "two|இரண்டு|இரு|రెండు|രണ്ട്|രണ്ടു|दो",
+  3: "three|மூன்று|మూడు|മൂന്ന്|മൂന്നു|तीन",
+  4: "four|நான்கு|నాలుగు|നാല്|चार",
+  5: "five|ஐந்து|ఐదు|അഞ്ച്|पाँच|पांच",
+  6: "six|ஆறு|ఆరు|ആറ്|छह|छः",
+  7: "seven|ஏழு|ఏడు|ഏഴ്|सात",
+  8: "eight|எட்டு|ఎనిమిది|എട്ട്|आठ",
+  9: "nine|ஒன்பது|తొమ్మిది|ഒമ്പത്|नौ",
+  10: "ten|பத்து|పది|പത്ത്|दस",
+  14: "fourteen|பதினான்கு|పద్నాలుగు|പതിനാല്|चौदह",
+  15: "fifteen|பதினைந்து|పదిహేను|പതിനഞ്ച്|पंद्रह|पन्द्रह",
+  20: "twenty|இருபது|ఇరవై|ഇരുപത്|बीस",
+  30: "thirty|முப்பது|ముప్పై|മുപ്പത്|तीस",
+  45: "forty-five|forty five|நாற்பத்தைந்து|நாற்பத்து ஐந்து|నలభై ఐదు|నలభైఐదు|നാൽപ്പത്തിയഞ്ച്|നാല്പത്തിയഞ്ച്|पैंतालीस",
+  60: "sixty|அறுபது|అరవై|അറുപത്|साठ",
+  90: "ninety|தொண்ணூறு|తొంభై|തൊണ്ണൂറ്|തൊണ്ണൂറു|नब्बे"
+};
+const numbers = new Map<string, number>();
+for (const [value, words] of Object.entries(numberWords)) {
+  for (const word of words.split("|")) numbers.set(word, Number(value));
+}
+
+// Match stems for inflected forms such as நாட்களில், రోజుల్లో, ദിവസത്തേക്ക്
+// and दिनों. JS \b only works for the English alternatives.
+const quantity = String.raw`(\d+(?:\.\d+)?|(?<![\p{L}\p{M}])(?:${[...numbers.keys()].join("|")})(?![a-z]))\s*`;
+const days = new RegExp(quantity + String.raw`(?:days?\b|நாட்|நாள்|தின|రోజు|దిన|ദിവസ|ദിന|നാൾ|നാളു|दिन)`, "u");
+const weeks = new RegExp(quantity + String.raw`(?:weeks?\b|வார|వార|ആഴ്ച|सप्ताह|हफ़?्त)`, "u");
+const hours = new RegExp(quantity + String.raw`(?:hours?\b|hrs?\b|h(?=\b|\d)|மணி|గంట|മണിക്കൂ|घंट|घण्ट)`, "u");
+const minutes = new RegExp(quantity + String.raw`(?:min(?:ute)?s?\b|m\b|நிமி|నిమి|నిము[షశ]|മിനി[റട]|मिनि?ट)`, "u");
+
+function amount(text: string, pattern: RegExp): number | undefined {
+  const value = text.match(pattern)?.[1];
+  return value === undefined ? undefined : numbers.get(value) ?? Number(value);
+}
 
 export type ParsedMuhurtaIntent = {
   date_start: string;
@@ -52,104 +70,47 @@ export type ParsedMuhurtaIntent = {
   interpretation: string;
 };
 
-/** Pull explicit YYYY-MM-DD ranges from free text. */
-function extractIsoDates(text: string): string[] {
-  const re = /\b(\d{4}-\d{2}-\d{2})\b/g;
-  const out: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    out.push(m[1]);
-  }
-  return out;
-}
+/** The optional formatters change only the summary, never the API fields. */
+export function parseMuhurtaQuery(
+  text: string,
+  anchorIso: string,
+  t: Translator = translator("en"),
+  formatDate: (iso: string) => string = (iso) => iso
+): ParsedMuhurtaIntent {
+  const normalized = normalizeQuery(text);
+  const isoDate = /\b\d{4}-\d{2}-\d{2}\b/g;
+  const dates = (normalized.match(isoDate) ?? []).sort();
+  const query = normalized.replace(isoDate, " ");
+  const tomorrow = /(?:\btomorrow\b|நாளை|రేపు|రేపటి|നാളെ|(?<![\p{L}\p{M}])कल(?![\p{L}\p{M}]))/u.test(query);
+  const today = /(?:\btoday\b|இன்று|இன்றைய|ఈరోజు|ఈ రోజు|ഇന്ന്|ഇന്നത്തെ|आज)/u.test(query);
+  const date_start = dates[0] ?? (tomorrow ? addDaysIso(anchorIso, 1) : anchorIso);
+  const weekCount = amount(query, weeks);
+  const defaultDays = today || tomorrow ? 1 : 7;
+  const dayCount = amount(query, days) ?? (weekCount === undefined ? defaultDays : weekCount * 7);
+  const date_end = dates[1] ?? addDaysIso(date_start, Math.min(62, Math.max(1, Math.ceil(dayCount))) - 1);
 
-export function parseMuhurtaQuery(text: string, anchorIso: string): ParsedMuhurtaIntent {
-  const trimmed = text.trim();
-  const lower = trimmed.toLowerCase();
+  const h = amount(query, hours) ?? (query.includes("గంటన్నర") ? 1.5 : undefined);
+  const m = amount(query, minutes);
+  const min_duration_minutes = h === undefined && m === undefined
+    ? 30
+    : Math.max(15, Math.ceil((h ?? 0) * 60 + (m ?? 0)));
 
-  const isoDates = extractIsoDates(trimmed);
-  let date_start = anchorIso;
-  let date_end = addDaysIso(anchorIso, 6);
-
-  if (isoDates.length >= 2) {
-    const [a, b] = isoDates.sort();
-    date_start = a;
-    date_end = b >= a ? b : a;
-  } else if (isoDates.length === 1) {
-    date_start = isoDates[0];
-    date_end = addDaysIso(isoDates[0], 6);
-  }
-
-  let spanDays =
-    Math.round(
-      (new Date(date_end + "T12:00:00Z").getTime() - new Date(date_start + "T12:00:00Z").getTime()) /
-        86_400_000
-    ) + 1;
-  spanDays = Math.min(62, Math.max(1, spanDays));
-
-  const nextDaysMatch = lower.match(/next\s+(\d+)\s+days?/);
-  const thisDaysMatch = lower.match(/(?:this|these)\s+(\d+)\s+days?/);
-  if (nextDaysMatch && !isoDates.length) {
-    const n = Math.min(62, Math.max(1, parseInt(nextDaysMatch[1], 10)));
-    date_start = anchorIso;
-    date_end = addDaysIso(anchorIso, n - 1);
-    spanDays = n;
-  } else if (thisDaysMatch && !isoDates.length) {
-    const n = Math.min(62, Math.max(1, parseInt(thisDaysMatch[1], 10)));
-    date_end = addDaysIso(date_start, n - 1);
-    spanDays = n;
-  } else if (!isoDates.length) {
-    if (/\b(two weeks|2\s*weeks|14\s*days?)\b/i.test(trimmed)) {
-      date_end = addDaysIso(date_start, 13);
-      spanDays = 14;
-    } else if (/\b(three days|3\s*days?)\b/i.test(trimmed)) {
-      date_end = addDaysIso(date_start, 2);
-      spanDays = 3;
-    } else if (/\b(week|7\s*days?)\b/i.test(trimmed)) {
-      date_end = addDaysIso(date_start, 6);
-      spanDays = 7;
-    }
-  }
-
-  let min_duration_minutes = 30;
-  const hourMatch = lower.match(/(\d+)\s*(?:hours?|hrs?)\b/);
-  if (hourMatch) {
-    min_duration_minutes = Math.max(15, parseInt(hourMatch[1], 10) * 60);
-  }
-  const minMatch = lower.match(/(\d+)\s*mins?\b/);
-  if (minMatch && !hourMatch) {
-    min_duration_minutes = Math.max(15, parseInt(minMatch[1], 10));
-  }
-
-  const purpose_preset = "south_indian_tamil_general";
-
-  const bits: string[] = [
-    `Searching ${date_start} → ${date_end} (${spanDays} civil days), minimum block ${min_duration_minutes} minutes.`,
-    "Engine uses the South Indian / Tamil general preset (favorable nakshatras, shukla bias, hora & Rahu-kalam avoidance are scored in the backend)."
-  ];
-
-  if (/wedding|marriage|vivah|kalyan|engagement/i.test(trimmed)) {
-    bits.push("You mentioned marriage / wedding — same mathematical preset; treat results as general guidance.");
-  }
-  if (/travel|journey|trip|flight/i.test(trimmed)) {
-    bits.push("You mentioned travel — results rank daytime windows inside sunrise–sunset.");
-  }
-  if (/griha|house\s*warming|new\s*home/i.test(trimmed)) {
-    bits.push("You mentioned house-related activity — same preset applies.");
-  }
-
-  const mentioned = NAKSHATRA_HINTS.filter((n) => lower.includes(n.toLowerCase()));
-  if (mentioned.length) {
-    bits.push(
-      `You named: ${mentioned.join(", ")}. Scoring already favors common auspicious nakshatras; watch the “reasons” on each window for matches.`
-    );
-  }
+  // The engine stops at 62 days even for a longer explicit ISO range.
+  const lastDay = addDaysIso(date_start, 61);
+  const effectiveEnd = date_end > lastDay ? lastDay : date_end;
+  const spanDays = Math.round((Date.parse(effectiveEnd) - Date.parse(date_start)) / 86_400_000) + 1;
+  const interpretation = t("{start} → {end} · Days: {days} · Minimum duration: {minutes} minutes", {
+    start: formatDate(date_start),
+    end: formatDate(effectiveEnd),
+    days: spanDays,
+    minutes: min_duration_minutes
+  });
 
   return {
     date_start,
     date_end,
     min_duration_minutes,
-    purpose_preset,
-    interpretation: bits.join(" ")
+    purpose_preset: "south_indian_tamil_general",
+    interpretation
   };
 }

@@ -343,6 +343,32 @@ button:disabled { cursor: progress; opacity: 0.55; }
   align-items: center;
   gap: 6px;
 }
+.language-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.language-picker svg {
+  position: absolute;
+  left: 10px;
+  color: var(--accent);
+  pointer-events: none;
+}
+.language-picker select {
+  min-height: 36px;
+  padding: 5px 8px 5px 32px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.language-picker select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .theme-toggle {
   width: 34px;
   height: 34px;
@@ -434,6 +460,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
    Sub-bar: month label + segmented control
    ============================================================ */
 .subbar {
+  width: 100%;
   max-width: var(--maxw);
   margin: 10px auto 0;
   padding: 0 var(--pad-x);
@@ -510,6 +537,8 @@ button:disabled { cursor: progress; opacity: 0.55; }
   grid-column: 3;
   justify-self: end;
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -531,7 +560,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-selected="true"] {
   background: var(--ink);
-  color: #fff;
+  color: var(--bg-card);
 }
 
 /* ============================================================
@@ -632,6 +661,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
    Calendar (month view)
    ============================================================ */
 .calendar {
+  width: 100%;
   max-width: var(--maxw);
   margin: 0 auto;
   padding: 10px var(--pad-x) 36px;
@@ -665,6 +695,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
 }
 
 .day-cell {
+  min-width: 0;
   background: var(--bg-elevated);
   border-radius: var(--radius-md);
   padding: 10px 10px 8px;
@@ -1321,6 +1352,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
 
 /* Auspicious times (NL muhurta search) */
 .auspicious-view {
+  width: calc(100% - 2 * var(--pad-x));
   max-width: 720px;
   margin: 0 auto;
   padding: 8px 0 32px;
@@ -1337,6 +1369,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
 .auspicious-form { display: flex; flex-direction: column; gap: 16px; margin-bottom: 16px; }
 .auspicious-query-label { display: flex; flex-direction: column; gap: 8px; }
 .auspicious-query {
+  font-family: inherit;
   width: 100%;
   min-height: 100px;
   padding: 12px 14px;
@@ -1939,11 +1972,44 @@ button:disabled { cursor: progress; opacity: 0.55; }
 }
 .empty p { margin: 0; font-size: 14px; }
 
+/* Let combining marks and long names fit without clipping or spreading syllables. */
+html:not(:lang(en)) :is(.brand-stack, .month-label, .anga-label, .anga-name,
+  .daily-card h2, .lead, .south-chart-sign, .south-chart-bodies span) {
+  line-height: 1.5;
+}
+html:not(:lang(en)) :is(.brand, .brand-sub, .advanced summary, .advanced label,
+  .month-label, .month-sub, .seg button, .today-btn, .anga-label, .anga-name,
+  .weekday-row span, .day-weekday, .daily-card h2, .tamil-dl dt, .hora-card h3,
+  .hora-sub, .action-badge, .tx-legend, .legend-pill, .auspicious-window-count) {
+  letter-spacing: normal;
+}
+html:not(:lang(en)) :is(.brand-sub, .month-sub, .anga-label, .advanced summary) {
+  font-size: 12px;
+}
+html:not(:lang(en)) :is(.lead, .daily-card, .hora-card, .week-row, .month-label) {
+  overflow-wrap: anywhere;
+}
+html:not(:lang(en)) .graha-rashi { white-space: normal; }
+html:not(:lang(en)) .south-chart {
+  aspect-ratio: auto;
+  grid-template-rows: repeat(4, minmax(84px, auto));
+}
+html:not(:lang(en)) .south-chart-bodies { grid-row: 3; }
+html:not(:lang(en)) .tx-row {
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 0 5px;
+}
+html:not(:lang(en)) .tx-row .name { white-space: normal; overflow-wrap: anywhere; }
+html:not(:lang(en)) .tx-row .time { grid-column: 2; }
+.period-row, .auspicious-window-group-head, .auspicious-window-head { flex-wrap: wrap; }
+
 /* ============================================================
    Responsive
    ============================================================ */
 @media (max-width: 1180px) {
-  .appbar-inner { grid-template-columns: auto 1fr auto; gap: 16px; }
+  .appbar-inner { grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; }
+  .subbar { grid-template-columns: auto 1fr; }
+  .seg { grid-column: 1 / -1; justify-self: center; }
   .place-stack .place-coords { display: none; }
   .daily-grid { grid-template-columns: 1fr; }
   .hora-grid { grid-template-columns: 1fr; }
@@ -1993,9 +2059,13 @@ button:disabled { cursor: progress; opacity: 0.55; }
 }
 @media (max-width: 640px) {
   :root { --pad-x: 14px; }
-  .appbar-inner { grid-template-columns: 1fr; gap: 10px; }
-  .brand-stack { flex-direction: row; align-items: baseline; gap: 10px; }
-  .brand-sub { margin-top: 0; }
+  .appbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+  .appbar-actions { grid-column: 2; grid-row: 1; }
+  .locator { grid-column: 1 / -1; }
+  .seg { border-radius: var(--radius-lg); }
+  .seg button { padding: 8px 10px; }
+  .timeline-item { grid-template-columns: 1fr; gap: 4px; }
+  .tamil-dl { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
   .month-label { font-size: 24px; }
   .month-grid, .weekday-row { grid-template-columns: 1fr; }
   .weekday-row { display: none; }
@@ -2007,4 +2077,10 @@ button:disabled { cursor: progress; opacity: 0.55; }
   .daily-nav .pri { margin-left: 0; }
   .horoscope-form { grid-template-columns: 1fr; }
   .horoscope-submit { width: 100%; }
+}
+@media (max-width: 400px) {
+  .brand { font-size: 16px; }
+  .brand-sub { display: none; }
+  .daily-card, .hora-card { padding: 14px; }
+  .hora-list li { gap: 6px; }
 }

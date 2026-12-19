@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "test": "tsx --test tests/*.test.tsx",
     "start": "next start",
     "lint": "next lint"
   },
@@ -21,6 +22,8 @@
     "@types/react-dom": "19.0.1",
     "eslint": "9.17.0",
     "eslint-config-next": "16.2.4",
+    "happy-dom": "^21.0.4",
+    "tsx": "^4.23.16",
     "typescript": "5.7.2"
   }
 }

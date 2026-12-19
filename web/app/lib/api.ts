@@ -256,11 +256,11 @@ export function dateOnly(value: string): string {
 }
 
 /** Format a YYYY-MM-DD as a long, locale-friendly label like "Sat, May 2 2026". */
-export function formatDateLong(iso: string): string {
+export function formatDateLong(iso: string, locale = "en"): string {
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return iso;
   const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0));
-  return dt.toLocaleDateString(undefined, {
+  return dt.toLocaleDateString(locale, {
     timeZone: "UTC",
     weekday: "short",
     day: "numeric",
