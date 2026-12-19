@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type {
   CivilDayResponse,
   MonthResponse,
@@ -10,7 +10,7 @@ import type {
   SnapshotResponse
 } from "@/app/lib/api";
 import { timeOnly } from "@/app/lib/api";
-import { LanguagePicker, useLanguage } from "@/app/components/LanguageProvider";
+import { LanguagePicker, useHydrated, useLanguage } from "@/app/components/LanguageProvider";
 import type { Message } from "@/app/lib/messages";
 import { translatePaksha } from "@/app/lib/terms";
 import { AuspiciousView, type AuspiciousNotice } from "@/app/components/AuspiciousView";
@@ -58,11 +58,12 @@ type TransitionEvent = {
   kind: AngaKind;
   action: "starts" | "ends";
   timeLocal: string;
+  jd: number;
   pada?: number | null;
 };
 
 const defaultObserver: Observer = {
-  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles",
+  timezone: "America/Los_Angeles",
   latitude: 37.6819,
   longitude: -121.768,
   ayanamsha: "lahiri",
@@ -95,14 +96,22 @@ function todayIsoInTz(timeZone: string): string {
 
 /* Wall-clock HH:MM:SS in a specific IANA timezone. Used to seed and tick the
    daily snapshot so the day view defaults to "right now" instead of noon. */
-function nowTimeInTz(timeZone: string): string {
+function nowTimeInTz(timeZone: string, now = new Date()): string {
   return new Intl.DateTimeFormat("en-GB", {
     timeZone,
     hour12: false,
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit"
-  }).format(new Date());
+  }).format(now);
+}
+
+// Offset-free manual wall times use the zone. During a repeated hour, live
+// snapshots also need the selected zone's offset to identify the right instant.
+function liveOffset(timeZone: string, now: Date): string {
+  const zone = new Intl.DateTimeFormat("en", { timeZone, timeZoneName: "longOffset" })
+    .formatToParts(now).find((part) => part.type === "timeZoneName")?.value;
+  return zone === "GMT" ? "Z" : zone?.match(/[+-]\d\d:\d\d$/)?.[0] ?? "";
 }
 
 function parseIso(iso: string): { y: number; m: number; d: number } {
@@ -210,12 +219,11 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
-export default function PanchangApp() {
+export default function PanchangApp({ zones }: { zones: string[] }) {
   const { language, t, term } = useLanguage();
   const [observer, setObserver] = useState<Observer>(defaultObserver);
-  const todayIso = useMemo(() => todayIsoInTz(observer.timezone), [observer.timezone]);
-  const initialToday = useMemo(() => todayIsoInTz(defaultObserver.timezone), []);
-  const [date, setDate] = useState(initialToday);
+  const [todayIso, setTodayIso] = useState(() => todayIsoInTz(defaultObserver.timezone));
+  const [date, setDate] = useState(todayIso);
   /* Lazy-init the snapshot time to the current wall clock in the default
      observer's timezone, so opening the Day view shows live data instead of
      a stale "12:00:00". A `liveTime` flag below keeps that fresh on a
@@ -232,10 +240,10 @@ export default function PanchangApp() {
   const [muhurta, setMuhurta] = useState<MuhurtaResponse | null>(null);
   const [muhurtaNotice, setMuhurtaNotice] = useState<AuspiciousNotice | null>(null);
   const [muhurtaQuery, setMuhurtaQuery] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState<Message | null>(null);
   const [dayDetailNotice, setDayDetailNotice] = useState<DayDetailNotice | null>(null);
-  const didAutoLoad = useRef(false);
+  const requestId = useRef(0);
 
   async function fetchMonth(year: number, month_: number, obs: Observer): Promise<MonthResponse> {
     return postJson<MonthResponse>("/api/panchang/month", { year, month: month_, ...obs });
@@ -246,16 +254,25 @@ export default function PanchangApp() {
     nextDate: string = date,
     nextObserver: Observer = observer,
     nextTime: string = time,
-    nextQuery = muhurtaQuery
+    nextQuery = muhurtaQuery,
+    instant?: Date
   ) {
+    const id = ++requestId.current;
+    const stale = () => id !== requestId.current;
     setBusy(true);
     setError(null);
     setDayDetailNotice(null);
+    if (nextView === "month" || nextView === "week") setMonth(null);
+    if (nextView === "auspicious") setMuhurta(null);
+    if (nextView === "day" && (nextDate !== panchangDay?.date || nextObserver !== observer)) {
+      setPanchangDay(null);
+      setSnapshot(null);
+    }
     try {
       if (nextView === "month") {
         const m = isoMonth(nextDate);
         const data = await fetchMonth(m.year, m.month, nextObserver);
-        setMonth(data);
+        if (!stale()) setMonth(data);
       } else if (nextView === "week") {
         const start = isoWeekStart(nextDate);
         const end = addDaysIso(start, 6);
@@ -263,7 +280,7 @@ export default function PanchangApp() {
         const endMonth = isoMonth(end);
         if (sameMonth(startMonth, endMonth)) {
           const data = await fetchMonth(startMonth.year, startMonth.month, nextObserver);
-          setMonth(data);
+          if (!stale()) setMonth(data);
         } else {
           // Week straddles two months — fetch both so the strip is never half-empty.
           const [a, b] = await Promise.all([
@@ -278,14 +295,15 @@ export default function PanchangApp() {
             timezone: a.timezone,
             days: [...a.days, ...b.days]
           };
-          setMonth(merged);
+          if (!stale()) setMonth(merged);
         }
       } else if (nextView === "day") {
-        const whenLocal = `${nextDate}T${nextTime}`;
+        const whenLocal = `${nextDate}T${nextTime}${instant ? liveOffset(nextObserver.timezone, instant) : ""}`;
         const snap = await postJson<SnapshotResponse>("/api/panchang/snapshot", {
           when_local: whenLocal,
           ...nextObserver
         });
+        if (stale()) return;
         let pd: PanchangDayResponse;
         let detailNotice: DayDetailNotice | null = null;
         try {
@@ -295,6 +313,7 @@ export default function PanchangApp() {
             ...nextObserver
           });
         } catch {
+          if (stale()) return;
           try {
             const civil = await postJson<CivilDayResponse>("/api/panchang/civil-day", {
               date: nextDate,
@@ -313,6 +332,7 @@ export default function PanchangApp() {
             };
           }
         }
+        if (stale()) return;
         setSnapshot(snap);
         setPanchangDay(pd);
         setDayDetailNotice(detailNotice);
@@ -330,17 +350,22 @@ export default function PanchangApp() {
             ayanamsha: nextObserver.ayanamsha,
             engine: nextObserver.engine
           });
+          if (stale()) return;
           setMuhurta(data);
           setMuhurtaNotice(null);
         } catch (muhurtaErr) {
+          if (stale()) return;
           setMuhurta(null);
           setMuhurtaNotice(muhurtaNoticeFromError(muhurtaErr));
         }
       }
     } catch {
+      if (stale()) return;
+      setSnapshot(null);
+      setPanchangDay(null);
       setError("Calculation failed. Please try again.");
     } finally {
-      setBusy(false);
+      if (!stale()) setBusy(false);
     }
   }
 
@@ -365,21 +390,14 @@ export default function PanchangApp() {
   }
 
   function goToday() {
-    const t = todayIsoInTz(observer.timezone);
-    const nowT = nowTimeInTz(observer.timezone);
-    setDate(t);
+    const now = new Date();
+    const today = isoDateInTz(now, observer.timezone);
+    const nowT = nowTimeInTz(observer.timezone, now);
+    setTodayIso(today);
+    setDate(today);
     setTime(nowT);
     setLiveTime(true);
-    void compute(view, t, observer, nowT);
-  }
-
-  /* Re-engage live mode: snap time to "now" and trigger a recompute. Called
-     from the "Now" button in the daily nav. */
-  function syncNow() {
-    const nowT = nowTimeInTz(observer.timezone);
-    setTime(nowT);
-    setLiveTime(true);
-    if (view === "day") void compute("day", date, observer, nowT);
+    void compute(view, today, observer, nowT, muhurtaQuery, now);
   }
 
   function runMuhurtaSearch(queryText: string) {
@@ -395,10 +413,14 @@ export default function PanchangApp() {
      was last set. */
   function switchView(v: View) {
     setView(v);
-    if (v === "day" && liveTime) {
-      const nowT = nowTimeInTz(observer.timezone);
+    if (v === "day" && liveTime && date === todayIso) {
+      const now = new Date();
+      const today = isoDateInTz(now, observer.timezone);
+      const nowT = nowTimeInTz(observer.timezone, now);
+      setDate(today);
+      setTodayIso(today);
       setTime(nowT);
-      void compute(v, date, observer, nowT);
+      void compute(v, today, observer, nowT, muhurtaQuery, now);
     } else {
       void compute(v);
     }
@@ -406,15 +428,7 @@ export default function PanchangApp() {
 
   /* Keyboard shortcuts: M/W/D/A/H for views, T for today, ←/→ for prev/next, / to focus search.
      Inputs and contenteditable nodes are skipped so users can type normally. */
-  const goPrevRef = useRef(goPrev);
-  const goNextRef = useRef(goNext);
-  const goTodayRef = useRef(goToday);
-  const switchViewRef = useRef(switchView);
-  goPrevRef.current = goPrev;
-  goNextRef.current = goNext;
-  goTodayRef.current = goToday;
-  switchViewRef.current = switchView;
-  useEffect(() => {
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
     function isTypingTarget(target: EventTarget | null): boolean {
       const el = target as HTMLElement | null;
       if (!el) return false;
@@ -426,70 +440,59 @@ export default function PanchangApp() {
         el.isContentEditable === true
       );
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "/" && !isTypingTarget(e.target)) {
-        const el = document.querySelector<HTMLInputElement>(".locator input");
-        if (el) {
-          e.preventDefault();
-          el.focus();
-          el.select();
-        }
-        return;
-      }
-      if (isTypingTarget(e.target)) return;
-      const k = e.key.toLowerCase();
-      if (k === "m") {
-        switchViewRef.current("month");
-      } else if (k === "w") {
-        switchViewRef.current("week");
-      } else if (k === "d") {
-        switchViewRef.current("day");
-      } else if (k === "a") {
-        switchViewRef.current("auspicious");
-      } else if (k === "h") {
-        switchViewRef.current("horoscope");
-      } else if (k === "t") {
-        goTodayRef.current();
-      } else if (e.key === "ArrowLeft") {
+    if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+    if (e.key === "/") {
+      const el = document.querySelector<HTMLInputElement>(".locator input");
+      if (el) {
         e.preventDefault();
-        goPrevRef.current();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        goNextRef.current();
+        el.focus();
+        el.select();
       }
+      return;
     }
+    const k = e.key.toLowerCase();
+    if (k === "m") switchView("month");
+    else if (k === "w") switchView("week");
+    else if (k === "d") switchView("day");
+    else if (k === "a") switchView("auspicious");
+    else if (k === "h") switchView("horoscope");
+    else if (k === "t") goToday();
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      if (e.key === "ArrowLeft") goPrev();
+      else goNext();
+    }
+  });
+  useEffect(() => {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (didAutoLoad.current) return;
-    didAutoLoad.current = true;
-    void compute("month");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const requests = requestId;
+    const id = ++requests.current;
+    const initial = isoMonth(todayIsoInTz(defaultObserver.timezone));
+    void fetchMonth(initial.year, initial.month, defaultObserver)
+      .then((data) => { if (id === requestId.current) setMonth(data); })
+      .catch(() => { if (id === requestId.current) setError("Calculation failed. Please try again."); })
+      .finally(() => { if (id === requestId.current) setBusy(false); });
+    return () => { requests.current++; };
   }, []);
 
-  /* Live-tick the daily snapshot. While the user is on the day view AND
-     viewing today AND hasn't manually pinned the time, we re-pull a fresh
-     snapshot every 30 seconds so Hora-now / current Tithi / etc reflect the
-     real current moment without the user clicking Refresh. The interval
-     auto-pauses whenever any condition changes (view, location, day,
-     manual time edit). */
+  // Read the latest settings on every tick, including engine and ayanamsha.
+  const tick = useEffectEvent(() => {
+    if (busy) return;
+    const today = todayIsoInTz(observer.timezone);
+    if (liveTime && date === todayIso && (view === "day" || today !== todayIso)) {
+      goToday();
+    } else {
+      setTodayIso(today);
+    }
+  });
   useEffect(() => {
-    if (view !== "day") return;
-    if (!liveTime) return;
-    if (date !== todayIso) return;
-    const tick = () => {
-      const t = nowTimeInTz(observer.timezone);
-      setTime(t);
-      void compute("day", date, observer, t);
-    };
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, liveTime, date, todayIso, observer.timezone, observer.latitude, observer.longitude]);
+  }, []);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -498,43 +501,50 @@ export default function PanchangApp() {
 
   async function applyObserverAndRecompute(nextObserver: Observer) {
     setObserver(nextObserver);
-    /* When live mode is on, the snapshot time should follow the new
-       timezone's wall clock; otherwise keep whatever time the user pinned. */
-    const nextT = liveTime ? nowTimeInTz(nextObserver.timezone) : time;
-    if (liveTime) setTime(nextT);
-    await compute(view, date, nextObserver, nextT);
+    const now = new Date();
+    const today = isoDateInTz(now, nextObserver.timezone);
+    const followNow = liveTime && date === todayIso;
+    const nextDate = followNow ? today : date;
+    const nextT = followNow ? nowTimeInTz(nextObserver.timezone, now) : time;
+    setTodayIso(today);
+    setDate(nextDate);
+    setTime(nextT);
+    await compute(view, nextDate, nextObserver, nextT, muhurtaQuery, followNow ? now : undefined);
   }
 
-  function useBrowserLocation() {
+  function requestLocation() {
     if (!("geolocation" in navigator)) {
       setError("Geolocation is not supported in this browser.");
       return;
     }
+    const id = ++requestId.current;
     setBusy(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const latitude = Number(pos.coords.latitude.toFixed(6));
         const longitude = Number(pos.coords.longitude.toFixed(6));
-        let nextObserver: Observer = { ...observer, latitude, longitude };
+        const nextObserver: Observer = { ...observer, latitude, longitude };
         let addressUnavailable = false;
         try {
           const result = await postJson<ReverseResponse>("/api/location/reverse", { latitude, longitude });
+          if (id !== requestId.current) return;
           setPlaceLabel(result.label);
           setAddress(result.search_query);
-          nextObserver = { ...nextObserver, timezone: result.timezone || observer.timezone };
         } catch {
+          if (id !== requestId.current) return;
           addressUnavailable = true;
           setPlaceLabel(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
           setAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
         }
-        await applyObserverAndRecompute(nextObserver);
+        const pending = applyObserverAndRecompute(nextObserver);
         if (addressUnavailable) {
           setError((current) => current ?? "Using coordinates because the address was unavailable.");
         }
-        setBusy(false);
+        await pending;
       },
       () => {
+        if (id !== requestId.current) return;
         setBusy(false);
         setError("Could not get your location. Check location permissions or search by name.");
       },
@@ -547,16 +557,19 @@ export default function PanchangApp() {
       void compute();
       return;
     }
+    const id = ++requestId.current;
     setBusy(true);
     setError(null);
     let result: GeocodeResponse;
     try {
       result = await postJson<GeocodeResponse>("/api/location/geocode", { query: address.trim() });
     } catch {
+      if (id !== requestId.current) return;
       setError("Address lookup failed.");
       setBusy(false);
       return;
     }
+    if (id !== requestId.current) return;
     const hit = result.hits[0];
     if (!hit) {
       setError("No address match found. Try a simpler place name.");
@@ -567,11 +580,9 @@ export default function PanchangApp() {
     const nextObserver: Observer = {
       ...observer,
       latitude: hit.latitude,
-      longitude: hit.longitude,
-      timezone: hit.timezone || observer.timezone
+      longitude: hit.longitude
     };
     await applyObserverAndRecompute(nextObserver);
-    setBusy(false);
   }
 
   const monthIndex = useMemo(() => {
@@ -665,7 +676,7 @@ export default function PanchangApp() {
               className="locator-icon-btn"
               title={t("Use current location")}
               aria-label={t("Use current location")}
-              onClick={useBrowserLocation}
+              onClick={requestLocation}
               disabled={busy}
             >
               ⌖
@@ -695,10 +706,15 @@ export default function PanchangApp() {
             <div className="grid">
               <label>
                 {t("Timezone")}
-                <input
+                <select
                   value={observer.timezone}
-                  onChange={(e) => setObserver({ ...observer, timezone: e.target.value })}
-                />
+                  onChange={(e) => {
+                    const timezone = e.target.value;
+                    if (zones.includes(timezone)) void applyObserverAndRecompute({ ...observer, timezone });
+                  }}
+                >
+                  {zones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+                </select>
               </label>
               <label>
                 {t("Latitude")}
@@ -707,6 +723,7 @@ export default function PanchangApp() {
                   step="0.000001"
                   value={observer.latitude}
                   onChange={(e) => setObserver({ ...observer, latitude: Number(e.target.value) })}
+                  onBlur={() => void applyObserverAndRecompute(observer)}
                 />
               </label>
               <label>
@@ -716,13 +733,14 @@ export default function PanchangApp() {
                   step="0.000001"
                   value={observer.longitude}
                   onChange={(e) => setObserver({ ...observer, longitude: Number(e.target.value) })}
+                  onBlur={() => void applyObserverAndRecompute(observer)}
                 />
               </label>
               <label>
                 {t("Engine")}
                 <select
                   value={observer.engine}
-                  onChange={(e) => setObserver({ ...observer, engine: e.target.value as Observer["engine"] })}
+                  onChange={(e) => void applyObserverAndRecompute({ ...observer, engine: e.target.value as Observer["engine"] })}
                 >
                   <option value="meeus">{term("Meeus")}</option>
                   <option value="surya_mean">{term("Surya mean")}</option>
@@ -733,7 +751,7 @@ export default function PanchangApp() {
                 <select
                   value={observer.ayanamsha}
                   onChange={(e) =>
-                    setObserver({ ...observer, ayanamsha: e.target.value as Observer["ayanamsha"] })
+                    void applyObserverAndRecompute({ ...observer, ayanamsha: e.target.value as Observer["ayanamsha"] })
                   }
                 >
                   <option value="lahiri">{term("Lahiri")}</option>
@@ -818,20 +836,23 @@ export default function PanchangApp() {
             timezone={observer.timezone}
             live={liveTime && date === todayIso}
             onDateChange={(nextDate) => {
+              if (!nextDate) return;
               setDate(nextDate);
               void compute("day", nextDate);
             }}
             onTimeChange={(t) => {
+              if (!t) return;
+              if (t.length === 5) t += ":00";
               /* Manually scrubbing the time freezes auto-update so the user
                  stays in control; "Now" puts us back into live mode. */
               setTime(t);
               setLiveTime(false);
               void compute("day", date, observer, t);
             }}
-            onSyncNow={syncNow}
+            onSyncNow={goToday}
             onPrevious={goPrev}
             onNext={goNext}
-            onCompute={() => void compute("day")}
+            onCompute={() => liveTime && date === todayIso ? goToday() : void compute("day")}
             busy={busy}
           />
         )}
@@ -845,13 +866,14 @@ export default function PanchangApp() {
             notice={muhurtaNotice}
             onSearch={runMuhurtaSearch}
             onAnchorDateChange={(iso) => {
+              if (!iso) return;
               setDate(iso);
               void compute("auspicious", iso);
             }}
           />
         )}
         {view === "horoscope" && (
-          <HoroscopeView observer={observer} placeLabel={placeLabel} placeSearch={address} />
+          <HoroscopeView observer={observer} placeLabel={placeLabel} />
         )}
       </div>
       </div>
@@ -866,9 +888,9 @@ export default function PanchangApp() {
    ============================================================ */
 function LocalClock({ timezone }: { timezone: string }) {
   const { t } = useLanguage();
-  const [now, setNow] = useState<Date | null>(null);
+  const hydrated = useHydrated();
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    setNow(new Date());
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -883,7 +905,7 @@ function LocalClock({ timezone }: { timezone: string }) {
       }),
     [timezone]
   );
-  if (!now) return <span className="local-clock" aria-hidden suppressHydrationWarning>--:--:--</span>;
+  if (!hydrated) return <span className="local-clock" aria-hidden>--:--:--</span>;
   return (
     <span className="local-clock" aria-label={`${t("Local time")} · ${timezone}`}>
       {fmt.format(now)}
@@ -899,12 +921,9 @@ function LocalClock({ timezone }: { timezone: string }) {
    ============================================================ */
 function ThemeToggle() {
   const { t } = useLanguage();
-  const [theme, setTheme] = useState<"light" | "dark" | null>(null);
-  useEffect(() => {
-    const initial =
-      (document.documentElement.dataset.theme as "light" | "dark" | undefined) ?? "light";
-    setTheme(initial);
-  }, []);
+  const hydrated = useHydrated();
+  const [selected, setTheme] = useState<"light" | "dark" | null>(null);
+  const theme = selected ?? (hydrated ? document.documentElement.dataset.theme ?? "light" : null);
   function toggle() {
     const next = theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
@@ -1038,10 +1057,10 @@ function DayCell({
   isToday: boolean;
 }) {
   const { t, term, language } = useLanguage();
-  const dt = new Date(`${day.date}T00:00:00`);
-  const cellNumber = dt.getDate();
-  const weekday = dt.toLocaleString(language, { weekday: "short" });
-  const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
+  const dt = new Date(`${day.date}T00:00:00Z`);
+  const cellNumber = dt.getUTCDate();
+  const weekday = dt.toLocaleString(language, { weekday: "short", timeZone: "UTC" });
+  const isWeekend = dt.getUTCDay() === 0 || dt.getUTCDay() === 6;
   const events = transitionEventsForDate(day);
   const visible = events.slice(0, MAX_TX_PER_CELL);
   const overflow = events.length - visible.length;
@@ -1108,8 +1127,8 @@ function WeekStrip({
 
 function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday: boolean }) {
   const { t, term, language } = useLanguage();
-  const dt = new Date(`${day.date}T00:00:00`);
-  const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
+  const dt = new Date(`${day.date}T00:00:00Z`);
+  const isWeekend = dt.getUTCDay() === 0 || dt.getUTCDay() === 6;
   const events = transitionEventsForDate(day);
   return (
     <article
@@ -1119,9 +1138,9 @@ function WeekRow({ day, isToday }: { day: MonthResponse["days"][number]; isToday
       aria-label={day.date}
     >
       <header className="week-row-head">
-        <span className="week-row-weekday">{dt.toLocaleString(language, { weekday: "short" })}</span>
-        <span className="week-row-date">{dt.getDate()}</span>
-        <span className="week-row-month">{dt.toLocaleString(language, { month: "short" })}</span>
+        <span className="week-row-weekday">{dt.toLocaleString(language, { weekday: "short", timeZone: "UTC" })}</span>
+        <span className="week-row-date">{dt.getUTCDate()}</span>
+        <span className="week-row-month">{dt.toLocaleString(language, { month: "short", timeZone: "UTC" })}</span>
       </header>
       <div className="week-row-body">
         <div className="week-row-leaders">
@@ -1201,21 +1220,22 @@ function transitionEventsForDate(day: MonthResponse["days"][number]): Transition
         const key = `${kind}|s|${it.name}|${it.start_local}|${it.pada ?? ""}`;
         if (!seen.has(key)) {
           seen.add(key);
-          events.push({ name: it.name, kind, action: "starts", timeLocal: it.start_local, pada: it.pada });
+          events.push({ name: it.name, kind, action: "starts", timeLocal: it.start_local, jd: it.start_jd_ut, pada: it.pada });
         }
       }
       if (localDate(it.end_local) === day.date) {
         const key = `${kind}|e|${it.name}|${it.end_local}|${it.pada ?? ""}`;
         if (!seen.has(key)) {
           seen.add(key);
-          events.push({ name: it.name, kind, action: "ends", timeLocal: it.end_local, pada: it.pada });
+          events.push({ name: it.name, kind, action: "ends", timeLocal: it.end_local, jd: it.end_jd_ut, pada: it.pada });
         }
       }
     }
   }
   pushFrom(day.tithi_intervals, "tithi");
   pushFrom(day.nakshatra_intervals, "nakshatra");
-  events.sort((a, b) => timeOnly(a.timeLocal).localeCompare(timeOnly(b.timeLocal)));
+  // API timestamps include offsets. The repeated hour is not ordered by wall time.
+  events.sort((a, b) => a.jd - b.jd);
   return events;
 }
 
@@ -1283,8 +1303,8 @@ function DailyView({
     snapshot.karana_start_local && snapshot.karana_end_local
       ? `${timeOnly(snapshot.karana_start_local)} – ${timeOnly(snapshot.karana_end_local)}`
       : null;
-  const sunrise = jdToLocalTime(snapshot.sunrise_jd_ut, timezone);
-  const sunset = jdToLocalTime(snapshot.sunset_jd_ut, timezone);
+  const sunrise = panchangDay.sunrise_local ? timeOnly(panchangDay.sunrise_local) : jdToLocalTime(snapshot.sunrise_jd_ut, timezone);
+  const sunset = panchangDay.sunset_local ? timeOnly(panchangDay.sunset_local) : jdToLocalTime(snapshot.sunset_jd_ut, timezone);
   const transitions = transitionEventsForDate({
     date: panchangDay.date,
     tithi_intervals: panchangDay.tithi_intervals,

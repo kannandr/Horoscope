@@ -31,8 +31,7 @@ pub use crate::types::*;
 pub fn snapshot(req: SnapshotRequest) -> Result<SnapshotResponse, PanchangError> {
     types::validate_observer(req.latitude, req.longitude)?;
     let tz = time::parse_timezone(&req.timezone)?;
-    let local = time::parse_local_datetime(&req.when_local)?;
-    let utc = time::local_to_utc(local, tz);
+    let utc = time::parse_local_datetime(&req.when_local, tz)?;
     let jd = time::julian_day_ut(utc);
     let engine = req.engine.unwrap_or_default();
     let ayanamsha = req.ayanamsha.unwrap_or_default();

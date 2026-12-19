@@ -14,6 +14,13 @@ The auspicious-time search recognizes date ranges (`YYYY-MM-DD`), day counts
 and durations in all five languages. It uses the same South Indian preset
 regardless of language.
 
+**Calculation settings → Timezone** controls the calendar, live clock, search
+and birth chart. It starts at `America/Los_Angeles` for Livermore. Choosing a
+place changes coordinates, not the selected timezone. Set the timezone for
+the location of interest before entering a local time. The app never uses the
+device timezone. During fall-back, a manual repeated hour means its first
+occurrence; API clients can use a matching RFC3339 offset to select either.
+
 Useful docs:
 
 - Architecture: [`docs/platform-architecture.md`](https://github.com/kannandr/Horoscope/blob/main/docs/platform-architecture.md)

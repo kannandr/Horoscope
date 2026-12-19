@@ -10,7 +10,7 @@
     "build": "next build",
     "test": "tsx --test tests/*.test.tsx",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint app tests"
   },
   "dependencies": {
     "next": "16.2.4",
@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "@types/react": "19.0.1",
+    "@types/react": "19.2.18",
     "@types/react-dom": "19.0.1",
     "eslint": "9.17.0",
     "eslint-config-next": "16.2.4",

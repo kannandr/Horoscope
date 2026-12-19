@@ -21,30 +21,22 @@ fn moon_lon(jd: f64, ay: AyanamshaId, engine: EngineId) -> f64 {
     sidereal(jd, ay, engine).1
 }
 
-fn scalar_forward<F>(jd0: f64, mut target: f64, max_days: f64, step_days: f64, f: F) -> Option<f64>
+fn scalar_forward<F>(jd0: f64, target: f64, max_days: f64, step_days: f64, f: F) -> Option<f64>
 where
     F: Fn(f64) -> f64,
 {
     let mut prev = f(jd0);
     let mut prev_jd = jd0;
     let mut jd = jd0;
-    let tgt = if target >= 360.0 - 1e-9 {
-        360.0
-    } else {
-        target %= 360.0;
-        target
-    };
     while jd < jd0 + max_days {
         jd += step_days;
         let cur = f(jd);
-        if tgt >= 360.0 - 1e-9 {
-            if prev > cur + 100.0 {
+        if target >= 360.0 - 1e-9 {
+            if prev > 180.0 && cur < 180.0 {
                 return Some(bisect_wrap(prev_jd, jd, &f));
             }
-        } else if prev < cur && prev < tgt && tgt <= cur {
-            return Some(bisect_scalar(prev_jd, jd, tgt, &f));
-        } else if prev >= cur && prev < tgt && tgt <= cur + 360.0 {
-            return Some(bisect_scalar(prev_jd, jd, tgt, &f));
+        } else if prev < target && target <= cur {
+            return Some(bisect_scalar(prev_jd, jd, target, &f));
         }
         prev = cur;
         prev_jd = jd;
@@ -99,8 +91,8 @@ where
 {
     for _ in 0..48 {
         let mid = 0.5 * (lo + hi);
-        let v = f(mid);
-        if v < 3.0 || v > f(lo) {
+        // The minute bracket straddles 360°: high angles precede the crossing.
+        if f(mid) < 180.0 {
             hi = mid;
         } else {
             lo = mid;
@@ -111,7 +103,7 @@ where
 
 pub fn next_tithi_end_jd(jd0: f64, ay: AyanamshaId, engine: EngineId) -> Option<f64> {
     let e0 = elongation(jd0, ay, engine);
-    let target = (((e0 / 12.0).floor() + 1.0) * 12.0) % 360.0;
+    let target = ((e0 / 12.0).floor() + 1.0) * 12.0;
     scalar_forward(jd0, target, 2.0, 1.0 / 1440.0, |jd| {
         elongation(jd, ay, engine)
     })
@@ -127,7 +119,7 @@ pub fn prev_tithi_start_jd(jd0: f64, ay: AyanamshaId, engine: EngineId) -> Optio
 
 pub fn next_karana_end_jd(jd0: f64, ay: AyanamshaId, engine: EngineId) -> Option<f64> {
     let e0 = elongation(jd0, ay, engine);
-    let target = (((e0 / 6.0).floor() + 1.0) * 6.0) % 360.0;
+    let target = ((e0 / 6.0).floor() + 1.0) * 6.0;
     scalar_forward(jd0, target, 1.2, 1.0 / 1440.0, |jd| {
         elongation(jd, ay, engine)
     })

@@ -16,7 +16,7 @@ pub use output::{
 
 use panchang_core::{
     AyanamshaId, EngineId, KeplerPlanet, PanchangDayMode, PanchangDayRequest, SnapshotRequest,
-    ascendant_tropical_deg, julian_day_ut, local_iso_from_jd, local_to_utc,
+    ascendant_tropical_deg, julian_day_ut, local_to_utc,
     mean_north_node_apparent_longitude_deg, names, panchang_day, parse_local_datetime,
     parse_timezone, planet_geocentric_apparent_longitude_deg,
     planet_geocentric_longitude_retrograde, reduce_deg, snapshot, validate_observer,
@@ -212,8 +212,7 @@ pub fn calculate_south_indian_natal_chart(
     }
 
     let tz: Tz = parse_timezone(&req.timezone)?;
-    let birth_local = parse_local_datetime(&req.birth_local)?;
-    let birth_utc = local_to_utc(birth_local, tz);
+    let birth_utc = parse_local_datetime(&req.birth_local, tz)?;
     let jd_birth = julian_day_ut(birth_utc);
 
     let snap = snapshot(SnapshotRequest {
@@ -225,13 +224,19 @@ pub fn calculate_south_indian_natal_chart(
         engine: req.engine,
     })?;
 
-    let as_of_naive = match req.as_of_local.as_deref() {
-        Some(s) => parse_local_datetime(s)?,
-        None => Utc::now().with_timezone(&tz).naive_local(),
+    let as_of_utc = match req.as_of_local.as_deref() {
+        Some(s) => parse_local_datetime(s, tz)?,
+        None => Utc::now(),
     };
-    let as_of_jd = julian_day_ut(local_to_utc(as_of_naive, tz));
-    let horizon_naive = naive_add_calendar_years(as_of_naive, horizon_years);
-    let horizon_jd = julian_day_ut(local_to_utc(horizon_naive, tz));
+    let as_of_naive = as_of_utc.with_timezone(&tz).naive_local();
+    let as_of_jd = julian_day_ut(as_of_utc);
+    let horizon_utc = if horizon_years == 0 {
+        as_of_utc
+    } else {
+        local_to_utc(naive_add_calendar_years(as_of_naive, horizon_years), tz)
+    };
+    let horizon_naive = horizon_utc.with_timezone(&tz).naive_local();
+    let horizon_jd = julian_day_ut(horizon_utc);
     if horizon_jd + 1e-9 < jd_birth {
         return Err(HoroscopeError::InvalidWindow);
     }
@@ -255,7 +260,7 @@ pub fn calculate_south_indian_natal_chart(
         ketu,
     };
 
-    let birth_date = birth_local.date();
+    let birth_date = birth_utc.with_timezone(&tz).date_naive();
     let day = panchang_day(PanchangDayRequest {
         date: birth_date.format("%Y-%m-%d").to_string(),
         timezone: req.timezone.clone(),
@@ -272,8 +277,8 @@ pub fn calculate_south_indian_natal_chart(
         yoga_name: snap.angas.yoga_name.clone(),
         karana_name: snap.angas.karana_name.clone(),
         paksha: snap.angas.paksha.clone(),
-        sunrise_local: snap.sunrise_jd_ut.map(|j| local_iso_from_jd(j, tz)),
-        sunset_local: snap.sunset_jd_ut.map(|j| local_iso_from_jd(j, tz)),
+        sunrise_local: day.sunrise_local,
+        sunset_local: day.sunset_local,
     };
 
     let tamil_calendar_hint = TamilCalendarHintOut {
@@ -333,6 +338,24 @@ pub fn calculate_south_indian_natal_chart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offsets_choose_the_birth_and_as_of_instants_during_a_fold() {
+        let chart = calculate_south_indian_natal_chart(NatalChartRequest {
+            birth_local: "2026-11-01T01:30:00-07:00".into(),
+            as_of_local: Some("2026-11-01T01:30:00-08:00".into()),
+            timezone: "America/Los_Angeles".into(),
+            latitude: 37.6819,
+            longitude: -121.768,
+            ayanamsha: None,
+            engine: None,
+            dasha_horizon_years: Some(0),
+        }).unwrap();
+        let window = chart.dasha_bhukti.window;
+        assert!(((window.as_of_jd_ut - chart.birth.jd_ut) * 24.0 - 1.0).abs() < 1e-6);
+        assert_eq!(window.horizon_end_jd_ut, window.as_of_jd_ut);
+        assert!(chart.panchang_at_birth.sunrise_local.unwrap().starts_with("2026-11-01"));
+    }
 
     #[test]
     fn chart_schema_and_lagna_reasonable() {

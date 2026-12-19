@@ -4,6 +4,58 @@ use panchang_core::{
 };
 
 #[test]
+fn livermore_wraps_cover_each_day_once() {
+    for date in ["2026-12-07", "2026-12-08", "2026-12-19", "2026-12-26"] {
+        let day = panchang_day(PanchangDayRequest {
+            date: date.into(),
+            timezone: "America/Los_Angeles".into(),
+            latitude: 37.6819,
+            longitude: -121.768,
+            day_mode: Some(PanchangDayMode::CivilMidnight),
+            ayanamsha: None,
+            engine: None,
+        }).unwrap();
+        for intervals in [
+            &day.tithi_intervals, &day.karana_intervals, &day.nakshatra_intervals, &day.yoga_intervals,
+        ] {
+            let mut cursor = day.day_start_jd_ut;
+            for segment in intervals {
+                assert!((segment.clipped_start_jd_ut - cursor).abs() < 1e-8, "{date} {segment:?}");
+                assert!(segment.clipped_end_jd_ut > cursor);
+                cursor = segment.clipped_end_jd_ut;
+            }
+            assert!((day.day_end_jd_ut - cursor).abs() < 1e-8, "{date} {intervals:?}");
+        }
+        if date == "2026-12-08" {
+            assert_eq!(day.tithi_intervals[0].name, "Amavasya");
+            assert!(day.karana_intervals.iter().any(|s| s.name == "Naga"));
+        }
+        if date == "2026-12-19" {
+            assert_eq!(day.nakshatra_intervals[0].name, "Revati");
+            assert_eq!(day.nakshatra_intervals[1].name, "Ashwini");
+        }
+    }
+}
+
+#[test]
+fn selected_timezone_controls_wall_times_and_validates_offsets() {
+    let request = |when: &str| snapshot(SnapshotRequest {
+        when_local: when.into(),
+        timezone: "America/Los_Angeles".into(),
+        latitude: 37.6819,
+        longitude: -121.768,
+        ayanamsha: None,
+        engine: None,
+    });
+    let early = request("2026-11-01T01:30:00-07:00").unwrap().jd_ut;
+    let late = request("2026-11-01T01:30:00-08:00").unwrap().jd_ut;
+    assert!(((late - early) * 24.0 - 1.0).abs() < 1e-6);
+    assert_eq!(request("2026-11-01T01:30:00").unwrap().jd_ut, early);
+    assert!(request("2026-11-01T01:30:00+05:30").is_err());
+    assert!(request("2026-03-08T02:30:00").is_err());
+}
+
+#[test]
 fn snapshot_accepts_dates_about_one_century_before_and_after() {
     // No server-side "last 100 years only" policy: any ISO civil datetime the
     // parser accepts is allowed. This locks ~±100y from the smoke fixture year.

@@ -48,8 +48,12 @@ jobs:
           check-latest: true
       - run: npm ci
         working-directory: web
+      - run: npm run lint
+        working-directory: web
       - run: npm test
         working-directory: web
+        env:
+          TZ: Pacific/Kiritimati
       - run: npm run build
         working-directory: web
 
@@ -88,7 +92,7 @@ jobs:
         run: az acr build --registry "$REGISTRY_NAME" --image "horoscope-mcp:${GITHUB_SHA}" --file rust/crates/horoscope-mcp/Dockerfile .
       - name: Build and push web image
         run: az acr build --registry "$REGISTRY_NAME" --image "panchang-web:${GITHUB_SHA}" --file web/Dockerfile .
-      - name: Deploy Container Apps and verify web domain bindings
+      - name: Deploy Container Apps and verify web domains and calculations
         env:
           MCP_SHARED_SECRET: ${{ secrets.MCP_SHARED_SECRET }}
         run: python3 infra/deploy.py

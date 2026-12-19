@@ -340,9 +340,10 @@ What the engine relies on for reproducibility:
 - All times are reduced to **UT Julian Day** before any astronomy.
   `time::julian_day_ut` uses the Meeus calendar branch (Gregorian after
   the cutover) and includes microseconds.
-- `chrono_tz`'s `LocalResult::Ambiguous` case uses the earlier branch
-  (DST fall-back), and `LocalResult::None` (DST spring-forward gap) falls
-  through to UTC interpretation. This is documented behaviour, not a panic.
+- The selected IANA zone is authoritative. An RFC3339 offset must agree
+  with that zone and can select either occurrence of a repeated hour.
+  Offset-free inputs use the earlier occurrence. Nonexistent input times
+  are rejected; generated boundaries in a gap use its first valid instant.
 - Tropical positions come from **Meeus periodic terms** (`PERIODIC_TERMS_LR_TABLE`,
   `PERIODIC_TERMS_B_TABLE`) for Moon and the Meeus Sun model with nutation,
   with a **Surya-mean** alternative purely for parity testing.

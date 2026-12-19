@@ -55,6 +55,7 @@ const quantity = String.raw`(\d+(?:\.\d+)?|(?<![\p{L}\p{M}])(?:${[...numbers.key
 const days = new RegExp(quantity + String.raw`(?:days?\b|நாட்|நாள்|தின|రోజు|దిన|ദിവസ|ദിന|നാൾ|നാളു|दिन)`, "u");
 const weeks = new RegExp(quantity + String.raw`(?:weeks?\b|வார|వార|ആഴ്ച|सप्ताह|हफ़?्त)`, "u");
 const hours = new RegExp(quantity + String.raw`(?:hours?\b|hrs?\b|h(?=\b|\d)|மணி|గంట|മണിക്കൂ|घंट|घण्ट)`, "u");
+const mixedHours = new RegExp(quantity + String.raw`and\s+(?:a\s+)?half\s+(?:hours?|hrs?)\b`, "u");
 const minutes = new RegExp(quantity + String.raw`(?:min(?:ute)?s?\b|m\b|நிமி|నిమి|నిము[షశ]|മിനി[റട]|मिनि?ट)`, "u");
 
 function amount(text: string, pattern: RegExp): number | undefined {
@@ -89,7 +90,9 @@ export function parseMuhurtaQuery(
   const dayCount = amount(query, days) ?? (weekCount === undefined ? defaultDays : weekCount * 7);
   const date_end = dates[1] ?? addDaysIso(date_start, Math.min(62, Math.max(1, Math.ceil(dayCount))) - 1);
 
-  const h = amount(query, hours) ?? (query.includes("గంటన్నర") ? 1.5 : undefined);
+  const wholeHours = amount(query, mixedHours);
+  const h = wholeHours !== undefined ? wholeHours + 0.5 :
+    amount(query, hours) ?? (query.includes("గంటన్నర") ? 1.5 : undefined);
   const m = amount(query, minutes);
   const min_duration_minutes = h === undefined && m === undefined
     ? 30
@@ -108,7 +111,7 @@ export function parseMuhurtaQuery(
 
   return {
     date_start,
-    date_end,
+    date_end: effectiveEnd,
     min_duration_minutes,
     purpose_preset: "south_indian_tamil_general",
     interpretation
