@@ -1,17 +1,17 @@
-FROM node:25-bookworm-slim AS deps
+FROM node:26-bookworm-slim AS base
 WORKDIR /app
+
+FROM base AS deps
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 
-FROM node:25-bookworm-slim AS build
-WORKDIR /app
+FROM base AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY web .
 RUN npm run build
 
-FROM node:25-bookworm-slim AS runner
-WORKDIR /app
+FROM base AS runner
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN useradd -r -u 10001 appuser
