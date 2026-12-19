@@ -37,7 +37,7 @@ cargo run -p panchang-api
 # 2. Muhurta usage app (default :8090) — auspicious-time scoring / Auspicious tab
 cargo run -p muhurta-api
 
-# 3. Next.js UI (default :3000)
+# 3. Next.js UI (Node.js 26 LTS, default :3000)
 cd ../web
 npm ci
 npm test  # local component and translation checks; no services needed
