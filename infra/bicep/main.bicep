@@ -12,6 +12,9 @@ param acrName string
 @description('Container image for the Next.js web app.')
 param webImage string
 
+@description('Current web ingress bindings from Azure. Required so an omitted parameter cannot detach existing domains.')
+param webCustomDomains array
+
 @description('Container image for the Panchang calculation HTTP API.')
 param apiImage string
 
@@ -243,6 +246,7 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = {
         targetPort: 3000
         transport: 'http'
         allowInsecure: false
+        customDomains: webCustomDomains
       }
       registries: [
         {
