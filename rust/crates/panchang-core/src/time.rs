@@ -1,5 +1,5 @@
-use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::{GapInfo, Tz};
 
 use crate::types::PanchangError;
 
@@ -8,13 +8,24 @@ pub fn parse_timezone(name: &str) -> Result<Tz, PanchangError> {
         .map_err(|_| PanchangError::InvalidTimezone(name.to_string()))
 }
 
-pub fn parse_local_datetime(value: &str) -> Result<NaiveDateTime, PanchangError> {
+/// An explicit offset can disambiguate a repeated hour, but cannot override
+/// the requested zone. Never silently treat a nonexistent wall time as UTC.
+pub fn parse_local_datetime(value: &str, zone: Tz) -> Result<DateTime<Utc>, PanchangError> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
-        return Ok(dt.naive_local());
+        if dt.with_timezone(&zone).naive_local() != dt.naive_local() {
+            return Err(PanchangError::InvalidDateTime(format!(
+                "{value} has an offset inconsistent with {zone}"
+            )));
+        }
+        return Ok(dt.with_timezone(&Utc));
     }
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+    let local = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
         .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S"))
-        .map_err(|_| PanchangError::InvalidDateTime(value.to_string()))
+        .map_err(|_| PanchangError::InvalidDateTime(value.to_string()))?;
+    zone.from_local_datetime(&local)
+        .earliest()
+        .map(|dt| dt.with_timezone(&Utc))
+        .ok_or_else(|| PanchangError::InvalidDateTime(format!("{value} does not exist in {zone}")))
 }
 
 pub fn parse_date(value: &str) -> Result<NaiveDate, PanchangError> {
@@ -22,12 +33,14 @@ pub fn parse_date(value: &str) -> Result<NaiveDate, PanchangError> {
         .map_err(|_| PanchangError::InvalidDate(value.to_string()))
 }
 
+/// Generated calendar boundaries (e.g. midnight) can fall in a gap. In
+/// that case the civil interval begins at the first representable instant.
 pub fn local_to_utc(local: NaiveDateTime, zone: Tz) -> DateTime<Utc> {
-    match zone.from_local_datetime(&local) {
-        LocalResult::Single(dt) => dt.with_timezone(&Utc),
-        LocalResult::Ambiguous(a, _) => a.with_timezone(&Utc),
-        LocalResult::None => zone.from_utc_datetime(&local).with_timezone(&Utc),
-    }
+    zone.from_local_datetime(&local)
+        .earliest()
+        .or_else(|| GapInfo::new(&local, &zone)?.end)
+        .expect("time zone transition must have an end")
+        .with_timezone(&Utc)
 }
 
 pub fn julian_day_ut(utc: DateTime<Utc>) -> f64 {
