@@ -8,42 +8,41 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Surface */
-  --bg: #faf7f1;
-  --bg-card: #ffffff;
-  --bg-elevated: #fffefb;
-  --bg-hover: #f4efe6;
-  --bg-anchor: #fdf6e7;
-  --bg-today: #fff4e0;
+  /* Rice paddy — pale green surfaces, deeper green for actions. */
+  --bg: #e9efd5;
+  --bg-card: #fcfdf4;
+  --bg-elevated: #f7faeb;
+  --bg-hover: #e8f0cf;
+  --bg-anchor: #edf4d9;
+  --bg-today: #dce9b9;
 
-  /* Ink */
-  --ink: #14171b;
-  --ink-2: #3b4047;
-  --ink-3: #6b7280;
-  --ink-4: #a3a8af;
+  /* Burnt slate */
+  --ink: #373432;
+  --ink-2: #494740;
+  --ink-3: #56554d;
+  --ink-4: #605e56;
 
   /* Lines */
-  --line: #e8e3d8;
-  --line-strong: #ddd6c4;
-  --line-dashed: rgba(15, 18, 22, 0.07);
+  --line: #d3dbbf;
+  --line-strong: #bbc8a1;
+  --line-dashed: rgba(55, 52, 50, 0.15);
 
-  /* Accents — single primary accent (saffron). Tithi/Nakshatra hues
-     stay quiet and are used only for tiny glyphs/dots, never to color
-     entire words. */
-  --accent: #b8541f;
-  --accent-soft: #fbe8d8;
-  --tithi: #5b3fa6;
-  --tithi-soft: #efe9f9;
-  --nakshatra: #0d5e58;
-  --nakshatra-soft: #e2f0ee;
+  /* Keep the two calendar categories distinguishable from actions. */
+  --accent: #405e29;
+  --accent-hover: #30491c;
+  --accent-soft: #e0ebc3;
+  --tithi: #754728;
+  --tithi-soft: #f6ead4;
+  --nakshatra: #285f57;
+  --nakshatra-soft: #dfeee3;
 
   /* Semantic time colors */
-  --start: #156d3a;
-  --end: #a4530b;
+  --start: #206033;
+  --end: #8b4329;
 
-  --shadow-sm: 0 1px 2px rgba(15, 20, 30, 0.04);
-  --shadow-md: 0 6px 18px rgba(15, 20, 30, 0.05);
-  --shadow-lg: 0 24px 64px rgba(15, 20, 30, 0.08);
+  --shadow-sm: 0 1px 2px rgba(55, 52, 50, 0.04);
+  --shadow-md: 0 6px 18px rgba(55, 52, 50, 0.05);
+  --shadow-lg: 0 24px 64px rgba(55, 52, 50, 0.08);
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -67,35 +66,35 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Surface — deep night-sky inks, not pure black */
-  --bg: #0c0e12;
-  --bg-card: #14181f;
-  --bg-elevated: #181d25;
-  --bg-hover: #1d232c;
-  --bg-anchor: #1f2530;
-  --bg-today: #2a1d10;
+  /* Invert the palette: shaded paddy greens and warm, light slate. */
+  --bg: #171b15;
+  --bg-card: #20261e;
+  --bg-elevated: #252c22;
+  --bg-hover: #30392a;
+  --bg-anchor: #2d3625;
+  --bg-today: #354128;
 
-  /* Ink — warm parchment text on cool dark bg, like an old chart at night */
-  --ink: #ece6d9;
-  --ink-2: #c5c0b3;
-  --ink-3: #8b8880;
-  --ink-4: #5a5852;
+  --ink: #f4f1e8;
+  --ink-2: #dddacc;
+  --ink-3: #cbc9b9;
+  --ink-4: #bab9ac;
 
   /* Lines */
-  --line: #1f2530;
-  --line-strong: #2a3140;
-  --line-dashed: rgba(236, 230, 217, 0.08);
+  --line: #3b4633;
+  --line-strong: #505d45;
+  --line-dashed: rgba(244, 241, 232, 0.16);
 
   /* Accents — slightly lifted saturation/lightness for dark contrast */
-  --accent: #e08e4f;
-  --accent-soft: rgba(224, 142, 79, 0.18);
-  --tithi: #b18cf2;
-  --tithi-soft: rgba(177, 140, 242, 0.14);
-  --nakshatra: #5cd4c2;
-  --nakshatra-soft: rgba(92, 212, 194, 0.14);
+  --accent: #c0db89;
+  --accent-hover: #d1eaa0;
+  --accent-soft: #354128;
+  --tithi: #f1c995;
+  --tithi-soft: #403527;
+  --nakshatra: #94d6c7;
+  --nakshatra-soft: #243e35;
 
-  --start: #6cd189;
-  --end: #f0a350;
+  --start: #a5d698;
+  --end: #ffb497;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -110,6 +109,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   color: var(--ink);
+  accent-color: var(--accent);
   background:
     radial-gradient(1200px 600px at 50% -180px, var(--accent-soft), transparent 60%),
     var(--bg);
@@ -145,6 +145,11 @@ body {
 h1, h2, h3, h4, p { margin: 0; }
 
 button, input, select { font: inherit; color: inherit; }
+input::placeholder, textarea::placeholder { color: var(--ink-4); opacity: 1; }
+button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 button {
   background: none;
   border: 0;
@@ -152,6 +157,17 @@ button {
   color: inherit;
 }
 button:disabled { cursor: progress; opacity: 0.55; }
+
+.pri {
+  background: var(--accent);
+  color: var(--bg-card);
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.pri:hover:not(:disabled) { background: var(--accent-hover); }
 
 .muted { color: var(--ink-3); }
 .muted-inline { color: var(--ink-3); }
@@ -260,7 +276,6 @@ button:disabled { cursor: progress; opacity: 0.55; }
   min-width: 0;
   padding: 6px 0;
 }
-.locator input::placeholder { color: var(--ink-4); }
 .locator-icon-btn {
   width: 30px; height: 30px;
   border-radius: 999px;
@@ -272,16 +287,11 @@ button:disabled { cursor: progress; opacity: 0.55; }
 }
 .locator-icon-btn:hover { background: var(--bg-hover); color: var(--ink); }
 .locator .pri {
-  background: var(--ink);
-  color: #fff;
-  border-radius: 999px;
   padding: 6px 14px;
-  font-weight: 600;
   font-size: 12.5px;
   letter-spacing: 0.01em;
   transition: transform 120ms ease, background 120ms ease;
 }
-.locator .pri:hover { background: #000; }
 .locator .pri:active { transform: scale(0.98); }
 
 .place-stack {
@@ -516,11 +526,12 @@ button:disabled { cursor: progress; opacity: 0.55; }
   padding: 0 12px;
 }
 .subbar-nav .today-btn.active {
-  background: var(--ink);
-  color: #fff;
+  background: var(--accent);
+  color: var(--bg-card);
 }
 .subbar-nav .today-btn.active:hover {
-  background: #000;
+  background: var(--accent-hover);
+  color: var(--bg-card);
 }
 .month-label {
   grid-column: 2;
@@ -571,7 +582,7 @@ button:disabled { cursor: progress; opacity: 0.55; }
 }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-selected="true"] {
-  background: var(--ink);
+  background: var(--accent);
   color: var(--bg-card);
 }
 
@@ -582,11 +593,11 @@ button:disabled { cursor: progress; opacity: 0.55; }
   max-width: var(--maxw);
   margin: 14px auto 0;
   padding: 12px 16px;
-  background: #fff5ee;
-  border: 1px solid #f3c69f;
+  background: color-mix(in srgb, var(--end) 8%, var(--bg-card));
+  border: 1px solid color-mix(in srgb, var(--end) 35%, var(--line));
   border-left: 4px solid var(--end);
   border-radius: var(--radius-md);
-  color: #6a3408;
+  color: var(--end);
   font-size: 13px;
 }
 
@@ -626,17 +637,15 @@ button:disabled { cursor: progress; opacity: 0.55; }
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
 }
 .tx-legend .legend-pill.tithi {
   color: var(--tithi);
   background: var(--tithi-soft);
-  border-color: rgba(109, 40, 217, 0.18);
 }
 .tx-legend .legend-pill.nakshatra {
   color: var(--nakshatra);
   background: var(--nakshatra-soft);
-  border-color: rgba(15, 118, 110, 0.18);
 }
 .tx-legend .sep {
   width: 1px;
@@ -1118,13 +1127,6 @@ button:disabled { cursor: progress; opacity: 0.55; }
 }
 .daily-nav .pri {
   margin-left: auto;
-  background: var(--ink);
-  color: #fff;
-  padding: 9px 18px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 .daily-grid {
@@ -1547,16 +1549,8 @@ button:disabled { cursor: progress; opacity: 0.55; }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .horoscope-submit {
-  background: var(--ink);
-  color: #fff;
-  padding: 9px 18px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
   white-space: nowrap;
 }
-.horoscope-submit:hover { background: #000; }
 .horoscope-place-meta {
   display: flex;
   justify-content: space-between;
