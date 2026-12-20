@@ -9,8 +9,9 @@ import Home from "../app/page";
 const pacific = "America/Los_Angeles";
 const chennai = { label: "Chennai", latitude: 13.08, longitude: 80.27, timezone: "Asia/Kolkata" };
 
-async function mount(t: TestContext, fetcher: typeof fetch) {
+async function mount(t: TestContext, fetcher: typeof fetch, width = 1024) {
   const dom = new Window({ url: "http://localhost/" });
+  dom.happyDOM.setViewport({ width });
   Object.assign(globalThis, {
     window: dom, document: dom.document, localStorage: dom.localStorage,
     IS_REACT_ACT_ENVIRONMENT: true, fetch: fetcher
@@ -30,7 +31,7 @@ async function mount(t: TestContext, fetcher: typeof fetch) {
   }) as typeof window.setInterval;
   await act(async () => root.render(<Home />));
   return {
-    resize: (width: number) => dom.happyDOM.setViewport({ width }),
+    resize: (width: number) => act(async () => dom.happyDOM.setViewport({ width })),
     tick: () => act(async () => tick()),
     click: (selector: string) => act(async () => document.querySelector<HTMLElement>(selector)!.click()),
     zone: (value: string) => act(async () => {
@@ -188,7 +189,11 @@ test("month switches from weekday columns to labelled dates without blank rows o
   const display = (selector: string) => window.getComputedStyle(document.querySelector(selector)!).display;
   assert.ok(document.querySelector('.day-open[aria-current="date"]'));
   for (const width of [1024, 768, 375]) {
-    ui.resize(width);
+    await ui.resize(width);
+    if (width === 375) {
+      assert.equal(document.querySelector('.picker-grid [aria-current="date"]')?.textContent, "19");
+      await ui.click(".list-toggle");
+    }
     // happy-dom caches computed styles across viewport changes.
     document.head.appendChild(styles);
     const desktop = width === 1024;
@@ -197,4 +202,77 @@ test("month switches from weekday columns to labelled dates without blank rows o
     assert.equal(display(".day-cell.pad"), desktop ? "grid" : "none");
     styles.remove();
   }
+});
+
+test("phones open the live day and preserve the selected zone through month previews and week navigation", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-19T23:59:45-08:00") });
+  const calls: Record<string, string>[] = [];
+  const ui = await mount(t, async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    calls.push(body);
+    if (String(url).endsWith("month")) {
+      return Response.json({ ...body, days: Array.from({ length: 31 }, (_, i) => ({
+        date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+        tithi_leader: "Dashami", nakshatra_leader: "Uttara Bhadrapada",
+        tithi_intervals: [], nakshatra_intervals: []
+      })) });
+    }
+    return Response.json({ error: "snapshot recorded" }, { status: 400 });
+  }, 320);
+
+  const style = document.createElement("style");
+  style.textContent = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  document.head.appendChild(style);
+  const css = (selector: string) => window.getComputedStyle(document.querySelector(selector)!);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].when_local, "2026-12-19T23:59:45-08:00");
+  assert.equal(document.querySelector(".place-zone")?.textContent, pacific);
+  assert.equal(document.querySelectorAll(".phone-dock button").length, 3);
+  assert.equal(css(".phone-dock").position, "sticky");
+  assert.equal(css(".locator").display, "none");
+  assert.equal(css(".daily-nav .nav-btn").display, "none");
+  await ui.click(".place-toggle");
+  assert.equal(css(".locator").display, "flex");
+  assert.equal(css(".locator input").fontSize, "16px");
+  await ui.zone("Asia/Kolkata");
+  assert.equal(document.querySelector(".place-zone")?.textContent, "Asia/Kolkata");
+  assert.equal(calls.at(-1)?.when_local, "2026-12-20T13:29:45+05:30");
+  await ui.click(".phone-nav .seg button:nth-child(3)");
+  assert.equal(document.querySelector(".place-toggle")?.getAttribute("aria-expanded"), "false");
+  assert.equal(document.querySelectorAll(".picker-grid button").length, 31);
+  assert.equal(css(".picker-grid button").minHeight, "44px");
+  assert.equal(document.querySelector('.picker-grid [aria-current="date"]')?.textContent, "20");
+  const count = calls.length;
+  await ui.click(".picker-grid button:last-of-type");
+  assert.equal(document.querySelector('.picker-grid [aria-pressed="true"]')?.textContent, "31");
+  assert.match(document.querySelector(".date-preview")!.textContent!, /Uttara Bhadrapada/);
+  await ui.click(".list-toggle");
+  assert.equal(document.querySelectorAll(".month-grid article").length, 31);
+  await ui.click(".list-toggle");
+  assert.equal(calls.length, count, "dates and list mode use the loaded month");
+  await ui.click(".date-preview button");
+  assert.equal(calls.at(-1)?.when_local, "2026-12-31T13:29:45");
+  assert.equal(calls.at(-1)?.timezone, "Asia/Kolkata");
+  await ui.click(".phone-nav > button");
+  await ui.click(".phone-nav .seg button:nth-child(2)");
+  assert.equal(document.querySelectorAll(".month-grid .day-open").length, 7);
+  await ui.click(".day-open");
+  assert.equal(calls.at(-1)?.when_local, "2026-12-14T13:29:45");
+  assert.equal(window.history.state.panchang.view, "day");
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      window.addEventListener("popstate", () => resolve(), { once: true });
+      window.history.back();
+    });
+  });
+  assert.equal(document.querySelector('.phone-nav [aria-pressed="true"]')?.textContent, "Week");
+  assert.equal(document.querySelector(".day-cell.anchor")?.getAttribute("aria-label"), "2026-12-14");
+  await ui.click(".day-open");
+  const beforeRotation = calls.length;
+  // happy-dom initializes matchMedia listeners on their first resize.
+  await ui.resize(390);
+  assert.equal(document.querySelector('.phone-nav [aria-pressed="true"]')?.textContent, "Day");
+  await ui.resize(900);
+  assert.equal(document.querySelector('[aria-selected="true"]')?.textContent, "Day");
+  assert.equal(calls.length, beforeRotation);
 });

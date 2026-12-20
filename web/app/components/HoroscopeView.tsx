@@ -2,6 +2,7 @@
 
 import { FormEvent, useMemo, useState } from "react";
 import { useLanguage } from "@/app/components/LanguageProvider";
+import { usePhoneLayout } from "@/app/components/usePhoneLayout";
 import type { HoroscopeResponse, HoroscopeVargaChart, Observer } from "@/app/lib/api";
 import { timeOnly } from "@/app/lib/api";
 import type { Translator } from "@/app/lib/messages";
@@ -230,6 +231,7 @@ function SouthIndianChart({
   placements: ChartPlacement[];
 }) {
   const { language, t, term } = useLanguage();
+  const phone = usePhoneLayout();
   const byRashi = new Map<number, ChartPlacement[]>();
   for (const item of placements) {
     const list = byRashi.get(item.rashi_index) ?? [];
@@ -269,6 +271,23 @@ function SouthIndianChart({
           );
         })}
       </div>
+      {phone && (
+        <details className="placement-list">
+          <summary>{t("Planet positions")}</summary>
+          <dl>
+            {placements.map((item) => (
+              <div key={item.key}>
+                <dt>{term(item.key === "lagna" ? "Lagna" : GRAHA_LABELS[item.key])}</dt>
+                <dd>
+                  {term(CHART_SIGNS.find((s) => s.rashi === item.rashi_index)?.name ?? "—")}
+                  {item.retrograde && ` · ${t("Retrograde")}`}
+                  {item.navamsaPart && ` · ${t("Navamsa part {number}", { number: item.navamsaPart })}`}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
     </article>
   );
 }
@@ -296,6 +315,8 @@ export function HoroscopeView({
   placeLabel: string;
 }) {
   const { language, t, term, formatDateLong } = useLanguage();
+  const phone = usePhoneLayout();
+  const [chartType, setChartType] = useState<"d1" | "d9">("d1");
   const english = language === "en";
   const [birthDate, setBirthDate] = useState("1990-01-01");
   const [birthTime, setBirthTime] = useState("06:00:00");
@@ -318,6 +339,7 @@ export function HoroscopeView({
   const notice = failure ? noticeFromError(failure, t, english) : null;
   const activeDasha = useMemo(() => (chart ? activeMahadasha(chart) : null), [chart]);
   const activeBhukti = useMemo(() => (chart ? activeAntardasha(chart) : null), [chart]);
+  const showD9 = chartType === "d9" && !!chart?.extensions?.navamsa_d9;
 
   function validationProps(message: string) {
     return {
@@ -361,6 +383,7 @@ export function HoroscopeView({
         dasha_horizon_years: dashaHorizonYears
       });
       setResult(data);
+      setChartType("d1");
     } catch (err) {
       setResult(null);
       setFailure({ raw: err instanceof Error ? err.message : "Horoscope calculation failed", geocoding });
@@ -487,13 +510,19 @@ export function HoroscopeView({
           </article>
 
           <div className="horoscope-chart-grid">
-            <SouthIndianChart
+            {phone && chart.extensions?.navamsa_d9 && (
+              <div className="seg chart-switch">
+                <button type="button" aria-pressed={!showD9} onClick={() => setChartType("d1")}>{t("Rasi / D1")}</button>
+                <button type="button" aria-pressed={showD9} onClick={() => setChartType("d9")}>{t("Navamsam / D9")}</button>
+              </div>
+            )}
+            {(!phone || !showD9) && <SouthIndianChart
               title={t("Rasi / D1")}
               subtitle={t("Sidereal natal chart")}
               placements={d1Placements(chart)}
-            />
+            />}
             {chart.extensions?.navamsa_d9 ? (
-              <SouthIndianChart
+              (!phone || showD9) && <SouthIndianChart
                 title={t("Navamsam / D9")}
                 subtitle={t("Navamsa from MCP")}
                 placements={d9Placements(chart.extensions.navamsa_d9)}

@@ -141,7 +141,7 @@ test("switch languages across the five views without re-fetching, losing inputs 
     });
     assert.equal(document.documentElement.lang, code);
     assert.equal(picker().value, code);
-    assert.equal(document.querySelector(".brand")?.textContent, translator(code)("Panchang"));
+    assert.equal(document.querySelector(".brand, .phone-dock button")?.textContent, translator(code)("Panchang"));
   }
 
   try {
@@ -182,6 +182,28 @@ test("switch languages across the five views without re-fetching, losing inputs 
       }
       assert.equal(requests.length, count);
     }
+    const click = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+    await act(async () => dom.happyDOM.setViewport({ width: 390 }));
+    assert.equal(container.querySelectorAll(".south-chart").length, 1);
+    const chartRequests = requests.filter((url) => url.includes("horoscope")).length;
+    await click(".chart-switch button:last-child");
+    assert.equal(container.querySelectorAll(".placement-list dt").length, 10);
+    for (const code of codes) {
+      await select(code);
+      assert.equal(container.querySelector(".south-chart-center strong")?.textContent, translator(code)("Navamsam / D9"));
+      assert.equal(container.querySelector(".phone-dock [aria-current]")?.textContent, translator(code)("Horoscope"));
+    }
+    await click(".phone-dock button:nth-child(2)");
+    assert.ok(container.querySelector(".auspicious-window-card details summary"));
+    await click(".phone-dock button:first-child");
+    await click(".phone-nav .seg button:first-child");
+    assert.ok(container.querySelector(".phone-time:not([open])"));
+    assert.ok(container.querySelector(".daily .panchang-card"));
+    await click(".phone-dock button:last-child");
+    assert.equal(container.querySelector<HTMLInputElement>(".horoscope-form input[type=date]")!.value, "2001-04-03");
+    assert.equal(container.querySelector(".chart-switch button:last-child")?.getAttribute("aria-pressed"), "true");
+    assert.equal(requests.filter((url) => url.includes("horoscope")).length, chartRequests);
+    await act(async () => dom.happyDOM.setViewport({ width: 1200 }));
     await act(async () => root.unmount());
     root = createRoot(container);
     await act(async () => root.render(<Home />));
