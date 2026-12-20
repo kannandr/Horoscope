@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useLanguage } from "@/app/components/LanguageProvider";
+import { usePhoneLayout } from "@/app/components/usePhoneLayout";
 import type { MuhurtaResponse, Observer } from "@/app/lib/api";
 import { dateOnly, timeOnly } from "@/app/lib/api";
 import type { Message, Translator } from "@/app/lib/messages";
@@ -63,6 +64,7 @@ export function AuspiciousView({
   onAnchorDateChange: (iso: string) => void;
 }) {
   const { language, t, term, formatDateLong } = useLanguage();
+  const phone = usePhoneLayout();
   const [draft, setDraft] = useState<string | null>(null);
   const searched = submittedQuery ?? t(DEFAULT_MUHURTA_QUERY);
   const query = draft ?? searched;
@@ -78,7 +80,7 @@ export function AuspiciousView({
   return (
     <section className="auspicious-view" aria-busy={busy} lang={language}>
       <header className="auspicious-header">
-        <h2 className="auspicious-title">{t("Auspicious times")}</h2>
+        {!phone && <h2 className="auspicious-title">{t("Auspicious times")}</h2>}
         <p className="auspicious-lede muted">
           {t("Enter a date range or number of days and a minimum duration. The same South Indian (Tamil) rules apply to all events. Event and nakshatra names do not filter the results.")}
         </p>
@@ -89,7 +91,7 @@ export function AuspiciousView({
           <span className="anga-label">{t("Ask")}</span>
           <textarea
             className="auspicious-query"
-            rows={4}
+            rows={phone ? 2 : 4}
             value={query}
             onChange={(e) => setDraft(e.target.value)}
             placeholder={t("Example: Next 10 days, at least 1 hour")}
@@ -156,19 +158,13 @@ export function AuspiciousView({
                       <span className="auspicious-window-score">{t("score {score}", { score: w.score })}</span>
                     </div>
                     <div className="auspicious-window-time">
-                      <span className="auspicious-window-date-inline">{formatDateLong(dateOnly(w.start_local))}</span>
+                      {!phone && <span className="auspicious-window-date-inline">{formatDateLong(dateOnly(w.start_local))}</span>}
                       <span className="auspicious-window-time-range">
                         {timeOnly(w.start_local)} – {timeOnly(w.end_local)}
                       </span>
                       <span className="auspicious-window-duration">· {t("{minutes} min", { minutes: w.duration_minutes })}</span>
                     </div>
-                    {w.reasons.length > 0 ? (
-                      <ul className="auspicious-reasons">
-                        {w.reasons.map((r) => (
-                          <li key={r}>{windowText(r, t, term)}</li>
-                        ))}
-                      </ul>
-                    ) : null}
+                    {w.reasons.length > 0 && <WindowReasons reasons={w.reasons} compact={phone} />}
                     {w.exclusions.length > 0 ? (
                       <ul className="auspicious-exclusions">
                         {w.exclusions.map((x) => (
@@ -189,6 +185,21 @@ export function AuspiciousView({
       ) : null}
     </section>
   );
+}
+
+function WindowReasons({ reasons, compact }: { reasons: string[]; compact: boolean }) {
+  const { t, term } = useLanguage();
+  const list = (
+    <ul className="auspicious-reasons">
+      {reasons.map((r) => <li key={r}>{windowText(r, t, term)}</li>)}
+    </ul>
+  );
+  return compact ? (
+    <details>
+      <summary>{t("Why this time?")}</summary>
+      {list}
+    </details>
+  ) : list;
 }
 
 /** Group muhurta windows by their local civil date so users can scan day-by-day. */

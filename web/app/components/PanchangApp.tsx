@@ -11,6 +11,7 @@ import type {
 } from "@/app/lib/api";
 import { timeOnly } from "@/app/lib/api";
 import { LanguagePicker, useHydrated, useLanguage } from "@/app/components/LanguageProvider";
+import { isPhoneLayout, usePhoneLayout } from "@/app/components/usePhoneLayout";
 import type { Message } from "@/app/lib/messages";
 import { translatePaksha } from "@/app/lib/terms";
 import { AuspiciousView, type AuspiciousNotice } from "@/app/components/AuspiciousView";
@@ -21,7 +22,8 @@ import {
   panchangDayFromSnapshotOnly
 } from "@/app/lib/panchangDayFallback";
 
-type View = "month" | "week" | "day" | "auspicious" | "horoscope";
+type CalendarView = "month" | "week" | "day";
+type View = CalendarView | "auspicious" | "horoscope";
 
 /** Short banner when full-day API is unavailable (still all-local Rust). */
 type DayDetailNotice = { title: Message; body: Message };
@@ -219,6 +221,10 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
 
 export default function PanchangApp({ zones }: { zones: string[] }) {
   const { language, t, term } = useLanguage();
+  const phone = usePhoneLayout();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [monthList, setMonthList] = useState(false);
+  const [calendarView, setCalendarView] = useState<CalendarView>("month");
   const [observer, setObserver] = useState<Observer>(defaultObserver);
   const [todayIso, setTodayIso] = useState(() => todayIsoInTz(defaultObserver.timezone));
   const [date, setDate] = useState(todayIso);
@@ -232,6 +238,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
   const [address, setAddress] = useState("");
   const [placeLabel, setPlaceLabel] = useState("Livermore, California, United States");
   const [view, setView] = useState<View>("month");
+  const inCalendar = view !== "auspicious" && view !== "horoscope";
   const [month, setMonth] = useState<MonthResponse | null>(null);
   const [panchangDay, setPanchangDay] = useState<PanchangDayResponse | null>(null);
   const [snapshot, setSnapshot] = useState<SnapshotResponse | null>(null);
@@ -243,6 +250,8 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
   const [dayDetailNotice, setDayDetailNotice] = useState<DayDetailNotice | null>(null);
   const requestId = useRef(0);
   const dayTab = useRef<HTMLButtonElement>(null);
+  const placeToggle = useRef<HTMLButtonElement>(null);
+  const returnScroll = useRef<number | null>(null);
 
   async function fetchMonth(year: number, month_: number, obs: Observer): Promise<MonthResponse> {
     return postJson<MonthResponse>("/api/panchang/month", { year, month: month_, ...obs });
@@ -412,6 +421,9 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
      was last set. */
   function switchView(v: View, nextDate = date) {
     setView(v);
+    if (v !== "auspicious" && v !== "horoscope") setCalendarView(v);
+    setSettingsOpen(false);
+    if (phone) window.scrollTo({ top: 0 });
     if (v === "day" && liveTime && nextDate === todayIso) {
       const now = new Date();
       const today = isoDateInTz(now, observer.timezone);
@@ -427,10 +439,38 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
   }
 
   function openDay(iso: string) {
+    // A drill-down is a navigation on phones. Preserve Next's history state;
+    // only calendar fields belong here, never a birth form or location.
+    if (phone && (view === "month" || view === "week")) {
+      const state = window.history.state;
+      const from = { view, date: iso, monthList, scroll: window.scrollY };
+      window.history.replaceState({ ...state, panchang: from }, "");
+      window.history.pushState({ ...state, panchang: { view: "day", date: iso } }, "");
+    }
     switchView("day", iso);
     dayTab.current?.focus({ preventScroll: true });
-    window.scrollTo({ top: 0 });
+    if (!phone) window.scrollTo({ top: 0 });
   }
+
+  const restoreCalendar = useEffectEvent((event: PopStateEvent) => {
+    const saved = event.state?.panchang;
+    if (!phone || !saved || !["day", "week", "month"].includes(saved.view)) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(saved.date)) return;
+    if (saved.view === "month") setMonthList(!!saved.monthList);
+    returnScroll.current = saved.scroll ?? null;
+    switchView(saved.view, saved.date);
+  });
+  useEffect(() => {
+    window.addEventListener("popstate", restoreCalendar);
+    return () => window.removeEventListener("popstate", restoreCalendar);
+  }, []);
+  useEffect(() => {
+    if (busy || returnScroll.current === null) return;
+    if (month && (view === "month" || view === "week")) {
+      window.scrollTo({ top: returnScroll.current });
+    }
+    returnScroll.current = null;
+  }, [busy, month, view]);
 
   /* Keyboard shortcuts: M/W/D/A/H for views, T for today, ←/→ for prev/next, / to focus search.
      Inputs and contenteditable nodes are skipped so users can type normally. */
@@ -446,13 +486,21 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
         el.isContentEditable === true
       );
     }
+    if (e.key === "Escape" && phone && settingsOpen) {
+      setSettingsOpen(false);
+      placeToggle.current?.focus();
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
     if (e.key === "/") {
       const el = document.querySelector<HTMLInputElement>(".locator input");
       if (el) {
         e.preventDefault();
-        el.focus();
-        el.select();
+        if (phone) setSettingsOpen(true);
+        window.requestAnimationFrame(() => {
+          el.focus();
+          el.select();
+        });
       }
       return;
     }
@@ -474,14 +522,17 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  const loadInitialView = useEffectEvent(() => {
+    switchView(isPhoneLayout() ? "day" : "month");
+  });
   useEffect(() => {
     const requests = requestId;
-    const id = ++requests.current;
-    const initial = isoMonth(todayIsoInTz(defaultObserver.timezone));
-    void fetchMonth(initial.year, initial.month, defaultObserver)
-      .then((data) => { if (id === requestId.current) setMonth(data); })
-      .catch(() => { if (id === requestId.current) setError("Calculation failed. Please try again."); })
-      .finally(() => { if (id === requestId.current) setBusy(false); });
+    // Wait for hydration to settle. Skip the first Strict Mode mount or a
+    // load superseded by a user action before starting any network work.
+    const initial = requests.current;
+    queueMicrotask(() => {
+      if (requests.current === initial) loadInitialView();
+    });
     return () => { requests.current++; };
   }, []);
 
@@ -543,6 +594,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
           setPlaceLabel(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
           setAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
         }
+        setSettingsOpen(false);
         const pending = applyObserverAndRecompute(nextObserver);
         if (addressUnavailable) {
           setError((current) => current ?? "Using coordinates because the address was unavailable.");
@@ -583,6 +635,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
       return;
     }
     setPlaceLabel(hit.label);
+    setSettingsOpen(false);
     const nextObserver: Observer = {
       ...observer,
       latitude: hit.latitude,
@@ -661,13 +714,22 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
 
   return (
     <main className="app-shell">
-      <header className="appbar">
+      <header className={`appbar${phone && settingsOpen ? " expanded" : ""}`}>
         <div className="appbar-inner">
-          <div className="brand-stack">
+          {phone ? (
+            <button type="button" className="place-toggle" ref={placeToggle}
+              aria-expanded={settingsOpen} aria-controls="place-search place-settings"
+              onClick={() => setSettingsOpen(!settingsOpen)}>
+              <span className="place-name">{placeLabel}</span>
+              <span className="place-zone">{observer.timezone}</span>
+              <span aria-hidden>{settingsOpen ? "−" : "⌄"}</span>
+            </button>
+          ) : <div className="brand-stack">
             <span className="brand">{t("Panchang")}</span>
             <span className="brand-sub">{t("Vedic Almanac")}</span>
-          </div>
-          <form className="locator" onSubmit={submit} role="search" aria-label={t("Location search")}>
+          </div>}
+          <form id="place-search" className="locator" onSubmit={submit} role="search"
+            hidden={phone && !settingsOpen} aria-label={t("Location search")}>
             <span className="locator-glyph" aria-hidden>⌕</span>
             <input
               value={address}
@@ -692,7 +754,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
             </button>
           </form>
           <div className="appbar-actions">
-            <div className="place-stack" title={`${placeLabel} · ${observer.timezone}`}>
+            {!phone && <div className="place-stack" title={`${placeLabel} · ${observer.timezone}`}>
               <span className="place-name">{placeLabel}</span>
               <span className="place-meta">
                 <LocalClock timezone={observer.timezone} />
@@ -701,12 +763,12 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
               <span className="place-coords">
                 {observer.latitude.toFixed(3)}°, {observer.longitude.toFixed(3)}°
               </span>
-            </div>
+            </div>}
             <LanguagePicker />
             <ThemeToggle />
           </div>
         </div>
-        <div className="advanced-bar">
+        <div id="place-settings" className="advanced-bar" hidden={phone && !settingsOpen}>
           <details className="advanced">
             <summary>{t("Calculation settings")}</summary>
             <div className="grid">
@@ -771,6 +833,31 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
       </header>
 
       <div className="app-main">
+      {phone ? (
+        <section className="phone-nav">
+          {inCalendar ? <>
+            <nav className="seg" aria-label={t("Calendar views")}>
+              {(["day", "week", "month"] as const).map((v) => (
+                <button key={v} type="button" aria-pressed={view === v}
+                  ref={v === "day" ? dayTab : undefined} onClick={() => v !== view && switchView(v)}>
+                  {t(viewLabels[v])}
+                </button>
+              ))}
+            </nav>
+            <div className="phone-date">
+              <button aria-label={previous} onClick={goPrev}>‹</button>
+              <h1>{heading.title}</h1>
+              <button aria-label={next} onClick={goNext}>›</button>
+            </div>
+            {!isOnToday && <button onClick={goToday}>{t("Today")}</button>}
+            {view === "month" && (
+              <button className="list-toggle" onClick={() => setMonthList(!monthList)}>
+                {t(monthList ? "Grid" : "List")}
+              </button>
+            )}
+          </> : <h1>{heading.title}</h1>}
+        </section>
+      ) : (
       <section className="subbar">
         <div className="subbar-nav" aria-label={t("Date navigation")}>
           <button
@@ -819,6 +906,7 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
           ))}
         </nav>
       </section>
+      )}
 
       {error && (
         <div className="error" role="alert">
@@ -826,12 +914,18 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
         </div>
       )}
 
-      {(view === "month" || view === "week") && <Legend month={view === "month"} />}
-      <div key={view} className="view-fade view-area">
+      {((view === "month" && (!phone || monthList)) || view === "week") && (
+        <Legend month={phone || view === "month"} />
+      )}
+      <div className="view-fade view-area">
         {view === "month" && (
-          <MonthGrid month={month} anchorDate={date} todayIso={todayIso} busy={busy} onOpenDay={openDay} />
+          <MonthGrid month={month} anchorDate={date} todayIso={todayIso} busy={busy}
+            compact={phone && !monthList} onSelect={setDate} onOpenDay={openDay} />
         )}
-        {view === "week" && <WeekStrip days={weekDays} todayIso={todayIso} busy={busy} />}
+        {view === "week" && (
+          <WeekStrip days={weekDays} todayIso={todayIso} busy={busy}
+            anchorDate={date} onOpenDay={phone ? openDay : undefined} />
+        )}
         {view === "day" && (
           <DailyView
             panchangDay={panchangDay}
@@ -863,7 +957,8 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
             busy={busy}
           />
         )}
-        {view === "auspicious" && (
+        {/* Preserve drafts and computed charts in memory across phone destinations. */}
+        <div hidden={view !== "auspicious"}>
           <AuspiciousView
             submittedQuery={muhurtaQuery}
             anchorDate={date}
@@ -878,12 +973,28 @@ export default function PanchangApp({ zones }: { zones: string[] }) {
               void compute("auspicious", iso);
             }}
           />
-        )}
-        {view === "horoscope" && (
+        </div>
+        <div hidden={view !== "horoscope"}>
           <HoroscopeView observer={observer} placeLabel={placeLabel} />
-        )}
+        </div>
       </div>
       </div>
+      {phone && (
+        <nav className="phone-dock" aria-label={t("Calendar views")}>
+          {([calendarView, "auspicious", "horoscope"] as const).map((v, i) => (
+            <button key={i} type="button" aria-current={view === v ? "page" : undefined}
+              onClick={() => view === v ? window.scrollTo({ top: 0 }) : switchView(v)}>
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                {i === 0 && <><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M7 3v4m10-4v4M3 10h18m-13 5h3" /></>}
+                {i === 1 && <><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></>}
+                {i === 2 && <><rect x="3" y="3" width="18" height="18" rx="1" /><path d="M3 9h18M3 15h18M9 3v18m6-18v18" /></>}
+              </svg>
+              {t(i === 0 ? "Panchang" : viewLabels[v])}
+            </button>
+          ))}
+        </nav>
+      )}
     </main>
   );
 }
@@ -992,20 +1103,24 @@ function MonthGrid({
   anchorDate,
   todayIso,
   busy,
+  compact,
+  onSelect,
   onOpenDay
 }: {
   month: MonthResponse | null;
   anchorDate: string;
   todayIso: string;
   busy: boolean;
+  compact: boolean;
+  onSelect: (iso: string) => void;
   onOpenDay: (iso: string) => void;
 }) {
-  const { t, language } = useLanguage();
+  const { t, language, formatDateLong } = useLanguage();
   const weekdays = useMemo(() => {
-    const fmt = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
+    const fmt = new Intl.DateTimeFormat(language, { weekday: compact ? "narrow" : "short", timeZone: "UTC" });
     // Jan 1, 2024 was a Monday, the first column in every language.
     return Array.from({ length: 7 }, (_, i) => fmt.format(Date.UTC(2024, 0, 1 + i)));
-  }, [language]);
+  }, [language, compact]);
   /* When the underlying month payload was merged from two months (week-straddle),
      anchor metadata reflects the month containing the *anchor date*. We render
      only the days belonging to that anchor month here. */
@@ -1023,6 +1138,34 @@ function MonthGrid({
 
   if (!month) {
     return <EmptyState text={t(busy ? "Loading month…" : "Compute the month to fill the calendar.")} />;
+  }
+
+  if (compact) {
+    const selected = visibleDays.find((d) => d.date === anchorDate);
+    return (
+      <section className="month-picker" aria-busy={busy}>
+        <div className="picker-grid">
+          {weekdays.map((d, i) => <span key={i} aria-hidden>{d}</span>)}
+          {cells.map((day, i) => day ? (
+            <button key={day.date} type="button" aria-label={formatDateLong(day.date)}
+              aria-pressed={day.date === anchorDate} aria-current={day.date === todayIso ? "date" : undefined}
+              onClick={() => onSelect(day.date)}>
+              {parseIso(day.date).d}
+            </button>
+          ) : <span key={i} aria-hidden />)}
+        </div>
+        {selected && (
+          <div className="date-preview" aria-live="polite">
+            <button type="button" onClick={() => onOpenDay(selected.date)}>
+              <strong>{formatDateLong(selected.date)}</strong>
+              <span>{t("Open day")} ›</span>
+            </button>
+            <MonthPeriod labelled kind="tithi" leader={selected.tithi_leader} intervals={selected.tithi_intervals} />
+            <MonthPeriod labelled kind="nakshatra" leader={selected.nakshatra_leader} intervals={selected.nakshatra_intervals} />
+          </div>
+        )}
+      </section>
+    );
   }
 
   return (
@@ -1112,8 +1255,9 @@ function DayCell({
 
 // The first interval is active at midnight. Each following interval starts
 // exactly when its predecessor ends, so a boundary needs only one label.
-function MonthPeriod({ kind, leader, intervals }: {
+function MonthPeriod({ kind, leader, intervals, labelled = false }: {
   kind: AngaKind;
+  labelled?: boolean;
   leader?: string | null;
   intervals: MonthResponse["days"][number]["tithi_intervals"];
 }) {
@@ -1123,7 +1267,7 @@ function MonthPeriod({ kind, leader, intervals }: {
     <span className={`month-period ${kind}`}>
       <span className="period-leader">
         <span className="glyph" aria-hidden>{kind === "tithi" ? tithiGlyph(first) : NAKSHATRA_GLYPH}</span>
-        <span className="sr-only">{t(kind === "tithi" ? "Tithi" : "Nakshatra")}: </span>
+        <span className={labelled ? "muted-inline" : "sr-only"}>{t(kind === "tithi" ? "Tithi" : "Nakshatra")}: </span>
         <span className="name">{term(first ?? "—")}</span>
       </span>
       {intervals.slice(1).map((next) => {
@@ -1146,15 +1290,31 @@ function MonthPeriod({ kind, leader, intervals }: {
 function WeekStrip({
   days,
   todayIso,
-  busy
+  busy,
+  anchorDate,
+  onOpenDay
 }: {
   days: Array<MonthResponse["days"][number] | null>;
   todayIso: string;
   busy: boolean;
+  anchorDate: string;
+  onOpenDay?: (iso: string) => void;
 }) {
   const { t } = useLanguage();
   if (days.length === 0) {
     return <EmptyState text={t(busy ? "Loading week…" : "Compute the current month to view the week.")} />;
+  }
+  if (onOpenDay) {
+    return (
+      <section className="calendar" aria-busy={busy}>
+        <div className="month-grid">
+          {days.map((day) => day && (
+            <DayCell key={day.date} day={day} isAnchor={day.date === anchorDate}
+              isToday={day.date === todayIso} onOpenDay={onOpenDay} />
+          ))}
+        </div>
+      </section>
+    );
   }
   return (
     <section className="week-agenda" aria-busy={busy}>
@@ -1542,7 +1702,8 @@ function DailyNav({
   busy: boolean;
 }) {
   const { t } = useLanguage();
-  return (
+  const phone = usePhoneLayout();
+  const controls = (
     <div className="daily-nav">
       <button type="button" className="nav-btn" onClick={onPrevious} title={t("Previous day")} aria-label={t("Previous day")}>
         ‹
@@ -1576,6 +1737,15 @@ function DailyNav({
         {busy ? "…" : t("Refresh")}
       </button>
     </div>
+  );
+  if (!phone) return controls;
+  return (
+    <details className="phone-time">
+      <summary>
+        {t(live ? "Live" : "Snapshot time")} · <time>{time}</time>
+      </summary>
+      {controls}
+    </details>
   );
 }
 

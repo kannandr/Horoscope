@@ -2054,25 +2054,168 @@ html:not(:lang(en)) .south-chart-bodies { grid-row: 3; }
 }
 @media (max-width: 640px) {
   :root { --pad-x: 14px; }
-  .appbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+  html { scroll-padding-block: 90px calc(92px + env(safe-area-inset-bottom)); }
+  .app-shell { min-height: 100dvh; overflow-wrap: anywhere; }
+  .app-shell :is(button, summary) { min-height: 44px; }
+  .app-shell :is(input, select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  /* Location stays visible even when search and settings are closed. */
+  .appbar-inner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding-block: 8px;
+  }
   .appbar-actions { grid-column: 2; grid-row: 1; }
-  .locator { grid-column: 1 / -1; }
-  .seg { border-radius: var(--radius-lg); }
-  .seg button { padding: 8px 10px; }
-  .timeline-item { grid-template-columns: 1fr; gap: 4px; }
-  .tamil-dl { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-  .month-label { font-size: 24px; }
-  .week-row { grid-template-columns: 1fr; gap: 10px; }
-  .week-row-head { flex-direction: row; align-items: baseline; gap: 10px; }
-  .week-row-events { grid-template-columns: 1fr; }
-  .daily-nav { flex-direction: column; align-items: stretch; }
+  .place-toggle {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 0;
+    text-align: start;
+  }
+  .place-toggle .place-name { font-size: 16px; }
+  .place-toggle .place-zone { grid-column: 1; color: var(--ink-2); font-size: 12px; }
+  .place-toggle span[aria-hidden] { grid-column: 2; grid-row: 1 / 3; color: var(--accent); }
+  .theme-toggle, .locator-icon-btn { width: 44px; height: 44px; }
+  .language-picker { padding-inline: 6px; gap: 4px; max-width: 34vw; }
+  .language-picker select { flex: 1; }
+  .locator[hidden] { display: none; }
+  .appbar.expanded { max-height: 80dvh; overflow-y: auto; background: var(--bg); }
+  .appbar.expanded .place-name { white-space: normal; }
+  .locator { grid-column: 1 / -1; border-radius: var(--radius-lg); padding: 4px 6px; }
+  .locator-icon-btn { flex-shrink: 0; }
+  .locator .pri { padding: 6px 10px; }
+  .advanced .grid { grid-template-columns: minmax(0, 1fr); }
+  .advanced label { min-width: 0; }
+
+  /* The dock remains in normal flow so the last result clears the home indicator. */
+  .phone-dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 9;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    background: var(--bg-card);
+    border-top: 1px solid var(--line-strong);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+  .phone-dock button {
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+    border-radius: var(--radius-md);
+  }
+  .phone-dock button[aria-current] { background: var(--accent-soft); color: var(--accent); }
+  .app-shell:has(input:focus, textarea:focus) .phone-dock { position: static; }
+  .phone-nav { text-align: center; margin: 12px var(--pad-x) 0; }
+  .phone-nav h1 { font: 600 20px/1.4 var(--font-display); }
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    width: 100%;
+    border-radius: var(--radius-lg);
+  }
+  .seg button { padding: 6px; font-size: 14px; text-transform: none; letter-spacing: normal; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg-card); }
+  .phone-date {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    align-items: center;
+    margin-top: 6px;
+  }
+  .phone-date button { font-size: 26px; color: var(--accent); }
+  .phone-nav > button { padding-inline: 16px; color: var(--accent); font-weight: 650; }
+  .phone-date button:active, .phone-nav > button:active { background: var(--accent-soft); }
+
+  /* Seven 44px targets fit at 320px with 6px outer gutters. */
+  .month-picker { padding: 0 6px 18px; }
+  .picker-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    text-align: center;
+    border-radius: var(--radius-lg);
+    background: var(--bg-card);
+    padding-block: 8px;
+  }
+  .picker-grid > span { color: var(--ink-3); font-weight: 600; }
+  .picker-grid button {
+    padding: 0;
+    border-radius: var(--radius-md);
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .picker-grid button[aria-current] { text-decoration: underline; text-underline-offset: 4px; font-weight: 700; }
+  .picker-grid button[aria-pressed="true"] { background: var(--accent); color: var(--bg-card); }
+  .date-preview {
+    display: grid;
+    gap: 10px;
+    margin: 12px 8px 0;
+    padding: 4px 14px 14px;
+    border-radius: var(--radius-lg);
+    background: var(--bg-card);
+  }
+  .date-preview button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .date-preview button span { color: var(--accent); font-weight: 600; }
+  .month-period { font-size: 15px; }
+  .period-change { font-size: 14px; }
+
+  .daily { width: 100%; gap: 10px; padding-top: 0; }
+  .daily-grid, .hora-grid, .horoscope-grid, .horoscope-chart-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .app-main summary { padding-block: 10px; color: var(--accent); cursor: pointer; font-weight: 600; }
+  .phone-time summary { text-align: center; font-variant-numeric: tabular-nums; }
+  .daily-nav { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+  .daily-nav .nav-btn { display: none; }
+  .daily-nav .now-btn { font-size: 13px; letter-spacing: normal; }
   .daily-nav .pri { margin-left: 0; }
-  .horoscope-form { grid-template-columns: 1fr; }
+  .daily-card, .hora-card { padding: 14px; }
+  .panchang-card > h2 { display: none; }
+  .anga-grid, .horoscope-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+  .anga-grid .anga-label { font-size: 12px; line-height: 1.5; letter-spacing: normal; }
+  .anga-grid .anga-name { font-size: 17px; }
+  .anga-grid .anga-meta { font-size: 13px; }
+  .panchang-card .anga-tile:nth-child(-n + 2) .anga-name { color: var(--accent); font-size: 20px; }
+  .anga-tile .sun-time { font-size: 14px; }
+  .timeline-item { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+  .tamil-dl { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+
+  .auspicious-form { gap: 10px; }
+  .auspicious-form .auspicious-query { min-height: 78px; }
+  .auspicious-actions { gap: 10px; }
+  .auspicious-start-date, .auspicious-submit { flex: 1 1 140px; min-width: 0; }
+  .auspicious-window-card { padding: 12px 14px; }
+  .auspicious-window-time { margin-bottom: 0; }
+  .horoscope-form { grid-template-columns: minmax(0, 1fr); }
   .horoscope-submit { width: 100%; }
+  .horoscope-chart-head { display: none; }
+  .south-chart { aspect-ratio: auto; grid-template-rows: repeat(4, minmax(76px, auto)); }
+  .south-chart-bodies span { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .placement-list dl { margin: 0; }
+  .placement-list dl > div { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-block: 6px; }
+  .placement-list dd { text-align: end; margin-left: 8px; }
 }
 @media (max-width: 400px) {
-  .brand { font-size: 16px; }
-  .brand-sub { display: none; }
-  .daily-card, .hora-card { padding: 14px; }
+  .language-picker svg { display: none; }
   .hora-list li { gap: 6px; }
+}
+@media (max-width: 359px) {
+  .anga-grid, .horoscope-summary-grid, .timeline-item { grid-template-columns: minmax(0, 1fr); }
 }
